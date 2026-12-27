@@ -1,0 +1,88 @@
+{
+  "suite_id": "omnibot_micro_suite_v1",
+  "version": "1.0.0",
+  "description": "Device-side non-destructive micro-benchmarks for omnibot_device (read-only by default; HID write test requires explicit --allow-hid).",
+  "benchmarks": [
+    {
+      "id": "M1_health_rtt",
+      "name": "Keep-Alive Health RTT & Telemetry",
+      "endpoint": "GET /v1/health",
+      "default_enabled": true,
+      "mutates_target_pc": false,
+      "iterations": 10,
+      "metrics": ["p50_ms", "p95_ms", "camera_online", "hid_online", "ups_online", "throttled"],
+      "pass_criteria": {
+        "p95_ms_max": 150.0,
+        "undervoltage_now": false
+      }
+    },
+    {
+      "id": "M2_hw_mjpeg_stream",
+      "name": "Hardware V4L2 MJPEG Stream Throughput",
+      "endpoint": "GET /debug/stream.mjpg",
+      "default_enabled": true,
+      "mutates_target_pc": false,
+      "sample_duration_s": 2.0,
+      "metrics": ["encoder_mode", "measured_fps", "frames_received", "soc_temp_c"],
+      "pass_criteria": {
+        "expected_encoder_mode_for_0_180": "hw_v4l2_mjpeg",
+        "min_frames_received": 5
+      }
+    },
+    {
+      "id": "M3_still_12mp",
+      "name": "High-Res Still Capture Latency & FocusFoM",
+      "endpoint": "POST /v1/vision/capture",
+      "default_enabled": true,
+      "mutates_target_pc": false,
+      "iterations": 3,
+      "request_body": {
+        "highres": true,
+        "rectify": false,
+        "autofocus": true,
+        "max_width": 1280,
+        "quality": 85
+      },
+      "metrics": ["server_elapsed_ms_p50", "client_rtt_ms_p50", "orig_resolution", "focus_fom_avg", "lens_position_avg"],
+      "pass_criteria": {
+        "server_elapsed_ms_max": 1500.0
+      }
+    },
+    {
+      "id": "M4_tap_to_focus",
+      "name": "Tap-to-Focus Window AF Accuracy & Reset",
+      "endpoint": "POST /debug/af",
+      "default_enabled": true,
+      "mutates_target_pc": false,
+      "points": [
+        {"label": "near_center_low", "x": 0.5, "y": 0.75},
+        {"label": "far_center_high", "x": 0.5, "y": 0.25}
+      ],
+      "always_reset_full_frame_af": true,
+      "metrics": ["all_cycles_ok", "af_elapsed_ms_max", "lens_positions_d"],
+      "pass_criteria": {
+        "all_cycles_ok": true,
+        "af_elapsed_ms_max": 4500.0
+      }
+    },
+    {
+      "id": "M5_hid_burst",
+      "name": "CH9329 Pipelined Rollover Typing Throughput",
+      "endpoint": "POST /v1/hid/type_text",
+      "default_enabled": false,
+      "requires_flag": "--allow-hid",
+      "mutates_target_pc": true,
+      "safe_test_payload": "omnibot_micro_bench_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      "request_body": {
+        "interval_ms": 10,
+        "press_enter": false,
+        "ensure_caps_lock_off": true
+      },
+      "metrics": ["ack_ok", "typed_events", "elapsed_ms", "ms_per_char"],
+      "pass_criteria": {
+        "ack_ok": true,
+        "ms_per_char_max": 35.0
+      }
+    }
+  ]
+}

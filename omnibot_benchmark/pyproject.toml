@@ -1,0 +1,14 @@
+[project]
+name = "omnibot_benchmark"
+version = "0.1.0"
+description = "Zero-dependency reproducible benchmark suite, rubric evaluator, and baseline ledger for OmniBot-Pi"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+omnibot-bench-micro = "omnibot_benchmark.micro_runner:main"
+omnibot-bench-ledger = "omnibot_benchmark.ledger:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

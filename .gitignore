@@ -1,0 +1,36 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+dist/
+build/
+
+# Secrets & Runtime Data (NEVER commit)
+.env
+.env.*
+!.env.example
+*.key
+auth.key
+omnibot_device/data/
+hid_audit.jsonl*
+
+# Benchmark ephemeral run outputs
+omnibot_benchmark/runs/
+
+# CAD non-printable assembly reference mockups (keep 3 printable STLs, .step, and preview PNGs)
+enclosure_v3_final/omnibot_v3_assembly.stl
+enclosure_v3_final/omnibot_v3_assembly_section.stl

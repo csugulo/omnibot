@@ -1,0 +1,21 @@
+[project]
+name = "omnibot_device"
+version = "0.7.2"
+description = "OmniBot-Pi self-contained device daemon (Dockerized, V4L2 hardware MJPEG encoding, live AF/FPS/resolution tuning, vision rectification, ROI zoom, UPS telemetry)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "pydantic>=2.0",
+    "numpy>=1.26",
+    "opencv-python-headless>=4.8",
+    "smbus2>=0.4",
+    "pyserial>=3.5",
+]
+
+[project.scripts]
+omnibot-daemon = "omnibot_device.app:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

@@ -1,0 +1,13 @@
+[project]
+name = "omnibot_mcp"
+version = "0.5.0"
+description = "Zero-dependency MCP stdio server for OmniBot-Pi (omnibot_device HTTP API)"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+omnibot-mcp = "omnibot_mcp.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

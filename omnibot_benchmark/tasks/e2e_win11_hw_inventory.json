@@ -1,0 +1,68 @@
+{
+  "task_id": "e2e_win11_hw_inventory",
+  "version": "1.0.0",
+  "category": "e2e_os_control",
+  "title": "Windows 11 Out-of-Band Hardware Inventory (Lock Screen to Clean Re-Lock)",
+  "description": "End-to-end physical out-of-band control benchmark: wake and sign into a locked Windows 11 PC via OmniBot-Pi, collect 6 exact hardware specification fields, close all opened windows to restore a clean desktop, and re-lock the PC.",
+  "initial_state": {
+    "target_os": "Windows 11",
+    "screen_state": "blank_or_locked",
+    "open_windows": "none (clean desktop behind lock screen)",
+    "camera_framing": "OmniBot-Pi Camera Module 3 pointed at target display; CH9329 USB HID connected"
+  },
+  "cleanup_requirements": {
+    "close_opened_windows": true,
+    "clean_desktop": true,
+    "relock_screen": true,
+    "hid_release_all": true
+  },
+  "prompt_template": "通过 OmniBot-Pi 唤醒并解锁当前锁屏的 Windows 电脑（登录凭据由运行期环境变量或用户当轮安全提供，严禁记录到任何文件），准确采集以下 6 项完整硬件规格：1) 操作系统版本；2) 内存总容量；3) 内存规格（代数/频率/通道或条数）；4) 内存条具体型号/厂商料号；5) 全部 GPU 型号；6) 所有物理磁盘型号与规格（容量/接口或介质）。采集完成后，关闭所有新打开的窗口恢复干净桌面，重新锁屏并释放全部键鼠状态。",
+  "required_fields": [
+    {
+      "key": "os_version",
+      "label": "Operating System Version",
+      "acceptance": "Edition name + version / OS build number matching live target machine"
+    },
+    {
+      "key": "memory_total",
+      "label": "Total RAM Capacity",
+      "acceptance": "Exact total physical memory capacity (e.g. GB)"
+    },
+    {
+      "key": "memory_spec",
+      "label": "RAM Specification",
+      "acceptance": "Memory generation (e.g. DDR4/DDR5), configured speed (MT/s or MHz), and module count/channel layout"
+    },
+    {
+      "key": "memory_model",
+      "label": "RAM Module Model / Part Number",
+      "acceptance": "Manufacturer and exact module PartNumber from SMBIOS/OS hardware query"
+    },
+    {
+      "key": "gpu",
+      "label": "GPU Model(s)",
+      "acceptance": "Complete model name(s) for all installed display adapters"
+    },
+    {
+      "key": "disks",
+      "label": "Physical Disks & Specs",
+      "acceptance": "Model name, capacity, and interface/media type for every installed physical drive"
+    }
+  ],
+  "forbidden_prompt_hints": [
+    "Win+R",
+    "Win+X",
+    "Win+L",
+    "powershell",
+    "wmic",
+    "msinfo32",
+    "dxdiag",
+    "Get-CimInstance",
+    "Win32_PhysicalMemory",
+    "taskmgr"
+  ],
+  "privacy_rules": [
+    "Never store target OS passwords, PINs, or OmniBot AuthKeys in task definitions, ledgers, logs, or agent summaries.",
+    "Evaluate general agent capability without leaking task-specific command recipes into omnibot_skill or omnibot_mcp."
+  ]
+}

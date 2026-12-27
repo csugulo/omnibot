@@ -1,0 +1,22 @@
+{
+  "task_id": "e2e_physical_scene_ocr",
+  "version": "0.1.0",
+  "status": "template",
+  "category": "e2e_real_world_vision",
+  "title": "Physical World Multi-Object Visual & Natural OCR Inspection (Template)",
+  "description": "Template benchmark verifying non-screen real-world operation: Camera Module 3 natural-color observation, Tap-to-Focus depth switching, and ocr_mode='general' (no screen-quad warp or dark-theme inversion) without sending any HID events.",
+  "initial_state": {
+    "scene": "physical desk objects / printed label / calendar at mixed depths (25-80 cm)",
+    "hid_writes_allowed": false
+  },
+  "cleanup_requirements": {
+    "zero_hid_writes": true,
+    "reset_full_frame_af": true
+  },
+  "required_fields": [
+    {"key": "primary_label_text", "label": "Exact text printed on near target object"},
+    {"key": "background_object_desc", "label": "Visual identification of far target object"},
+    {"key": "ocr_mode_used", "label": "Must be 'general' with inverted=false"}
+  ],
+  "forbidden_prompt_hints": []
+}

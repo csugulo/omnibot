@@ -1,111 +1,92 @@
-# OmniBot-Pi Enclosure v3.1 (`enclosure_v3_final`)
+# OmniBot-Pi Enclosure v3.4 (`enclosure_v3_final`)
 
-Parametric 3-piece **passive-cooling** 3D-printable enclosure for **OmniBot-Pi** (Raspberry Pi 4B + Waveshare UPS HAT (D) 2× 21700 + Official Camera Module 3 Standard + 1/4"-20 tripod mount), built in [Build123d](https://github.com/gumyr/build123d) / OpenCASCADE.
+Parametric 3-piece **passive-cooling** 3D-printable enclosure for **OmniBot-Pi** (Raspberry Pi 4B + Waveshare UPS HAT (D) 2× 21700 + **180° Inverted** Official Camera Module 3 Standard + stock `150 mm` stiff PET CSI ribbon + real-measured `5.60 mm` `1/4"-20` tripod nut), **DFMA co-optimized across CAD + Human Assembly + IKEA 3D Manual** in [Build123d](https://github.com/gumyr/build123d) / OpenCASCADE (`PA12 Nylon MJF` strongly recommended).
 
 > Full system architecture and design rationale: [OmniBot-Pi Technical Design Doc (Feishu Wiki)](https://my.feishu.cn/wiki/RBqVw1BNGirLrmkZ3RTcCQoJnkd)
 
 | Assembly 4-View (`omnibot_v3_assembly_views.png`) | XZ Cross-Section (`omnibot_v3_assembly_section_views.png`) |
 | :---: | :---: |
-| ![Enclosure v3.1 4-View](omnibot_v3_assembly_views.png) | ![Enclosure v3.1 XZ Section](omnibot_v3_assembly_section_views.png) |
+| ![Enclosure v3.4 4-View](omnibot_v3_assembly_views.png) | ![Enclosure v3.4 XZ Section](omnibot_v3_assembly_section_views.png) |
 
 ---
 
-## 1. Files to Upload for 3D Printing
+## 1. Files to Upload for 3D Printing & Companion Guides
 
-Upload **ONLY the 3 printable STL files** below (unit: `mm`). Do **not** upload `omnibot_v3_assembly.stl` or `omnibot_v3_assembly_section.stl` (those are full reference mockups containing the PCB/battery solids).
+Two production-verified print packages are provided (identical 1:1 verified mating dimensions across both):
+- **Primary Industrial Nylon (`PA12 MJF` / `SLS 3201PA-F`)**: upload **ONLY the 3 STL files** in this root directory (unit: `mm`). Do **not** upload `omnibot_v3_assembly.step`.
+- **Budget Bambu FDM (`PETG`, ~¥30–¥45 shipped)**: send **ONLY the 3 pre-oriented (`Z=0`) STL files** in [`fdm_petg/`](fdm_petg/) — see §1.2 below.
 
-| File | Upload to Print? | Dimensions (mm) | Volume (mm³) | Triangles | Watertight | Purpose |
+| File | Upload to Print? | Dimensions (mm) | Volume (cm³) | Triangles | Watertight | Purpose |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| [`omnibot_v3_bottom_chassis.stl`](omnibot_v3_bottom_chassis.stl) | **YES** | `110.0 × 72.0 × 46.5` | `61,120.4` | `19,360` | Yes | Lower housing (`Z = -6.5..40.0`), UPS/21700 bay, horizontal `1/4"-20` tripod nut slot, 3 alignment lugs |
-| [`omnibot_v3_top_shell.stl`](omnibot_v3_top_shell.stl) | **YES** | `113.0 × 72.0 × 27.0` | `35,448.5` | `20,020` | Yes | Upper lid (`Z = 38.5..65.5`), CM3 official offset mount + hood, 10 passive chimney vents, sealed-bottom GPIO M2 nut pockets |
-| [`omnibot_v3_gpio_cover.stl`](omnibot_v3_gpio_cover.stl) | **YES** | `67.2 × 15.75 × 20.75` | `5,344.5` | `1,068` | Yes | Removable L-shaped 40-pin GPIO dust cover |
-| [`omnibot_v3_assembly.step`](omnibot_v3_assembly.step) | No (CAD) | `113.0 × 72.0 × 72.0` | `187,909.9` | 36 B-Rep solids | Valid | Color-coded full assembly STEP for CAD/DFM inspection |
+| [`omnibot_v3_bottom_chassis.stl`](omnibot_v3_bottom_chassis.stl) | **YES** | `121.2 × 72.0 × 48.6` | `64.94` | `29,920` | Yes | Lower housing (`Z = -7.6..41.0`), **180° inverted CM3 front mount + dual L-cradles**, UPS/21700 bay (`Ø5.6` counterbores), `6.00 × 11.65 mm` tripod slot + **PA12 cantilever snap-tongue** (zero tape!), 3× `2.5 mm` chamfered alignment lugs |
+| [`omnibot_v3_top_shell.stl`](omnibot_v3_top_shell.stl) | **YES** | `118.0 × 72.0 × 45.5` | `58.90` | `17,822` | Yes | **100% bare zero-wire / zero-nut upper dome** (`Z = 38.5..84.0`), 11 top vents + **4 anti-snag ceiling rails**, **4 PA12 direct-tap corner posts** (`Ø2.20 × 12 mm` + funnel cone + depowder cross-vent), merged `53.95 mm` rear U-window, direct-tap GPIO bosses (`Ø1.78 mm`) |
+| [`omnibot_v3_gpio_cover.stl`](omnibot_v3_gpio_cover.stl) | **YES** | `67.2 × 15.75 × 39.25` | `8.17` | `1,068` | Yes | Removable L-shaped 40-pin GPIO dust cover (zero nuts — direct-tap `2× M2×6`) |
+| [`omnibot_v3_4_assembly_manual.pdf`](omnibot_v3_4_assembly_manual.pdf) | **Read First** | A4 (4 pages) | — | — | — | **True IKEA-style 3D OpenCASCADE HLR exploded technical line-art assembly manual** (6 streamlined steps) |
+| [`omnibot_v3_4_1to1_check_A4.pdf`](omnibot_v3_4_1to1_check_A4.pdf) | **Print 100%** | A4 (1 page) | — | — | — | **1:1 physical verification sheet** (inverted CM3 + L-cradles, tripod PA12 snap-tongue, GPIO 40-pin, full `118 × 84 mm` cutaway) |
+| [`omnibot_v3_assembly.step`](omnibot_v3_assembly.step) | No (CAD) | `121.2 × 72.0 × 91.6` | `220.57` | 41 B-Rep solids | Valid | Color-coded full assembly STEP (incl. Pi 4B, UPS, 2×21700, inverted CM3 & rolled 150 mm stiff PET ribbon) |
 | [`omnibot_enclosure_v3_final.py`](omnibot_enclosure_v3_final.py) | No (Source) | — | — | — | — | Parametric Build123d source generating all STL/STEP outputs |
+
+### 1.2 Budget Bambu FDM PETG Edition (`fdm_petg/` — Pre-Oriented `Z = 0`)
+
+All 3 STLs in [`fdm_petg/`](fdm_petg/) are exported from [`omnibot_enclosure_v3_4_fdm_petg.py`](fdm_petg/omnibot_enclosure_v3_4_fdm_petg.py) in their optimal Bambu PEI build-plate orientation (do **not** rotate in Bambu Studio):
+
+| File | Pre-Oriented Bed Pose | Volume (cm³) | FDM DFM Overhang | Key FDM PETG Adaptation vs. PA12 MJF |
+| :--- | :--- | :---: | :---: | :--- |
+| [`fdm_petg/omnibot_v3_bottom_chassis_fdm_petg.stl`](fdm_petg/omnibot_v3_bottom_chassis_fdm_petg.stl) | Upright (`Z=0` tripod boss flat on bed) | `65.04` | Outer floor only (**0 supports inside nut chute**) | Solid `1.60 mm` tripod floor (removes MJF snap-tongue cuts so `On Build Plate Only` puts 0 support inside `11.65×6.00` chute) + 45° support-free ramps under CM3 hood & L-cradles |
+| [`fdm_petg/omnibot_v3_top_shell_fdm_petg.stl`](fdm_petg/omnibot_v3_top_shell_fdm_petg.stl) | Inverted (`Z=0` dead-flat roof on bed) | `60.07` | **`1.3%` · PASS (no supports)** | Flat roof (`0.5 mm` recess removed for dead-flat PEI finish), `Ø2.30` M2.5 & `Ø1.86` M2 PETG pilot holes (no cross-vents), `0.35 mm` lug/GPIO gaps |
+| [`fdm_petg/omnibot_v3_gpio_cover_fdm_petg.stl`](fdm_petg/omnibot_v3_gpio_cover_fdm_petg.stl) | Inverted (`Z=0` top+ears on bed) | `8.10` | **`0.0%` · PASS (no supports)** | `0.35 mm` FDM clearance; `Ø2.4 mm` M2 through-holes |
+
+- **Recommended Bambu Slicer Settings (P1S / A1 / H2D)**: Black PETG (`0.4 mm` nozzle), `0.16` or `0.20 mm` layer height, **`4 wall loops`**, **`25% Gyroid`** infill, **`On Build Plate Only` support on `bottom_chassis` only** (`top_shell` & `gpio_cover` zero supports; add `5 mm` outer brim on open-frame A1 in cold rooms).
 
 ### Recommended Printing Process & Material
 
 | Process / Material | Heat Deflection (HDT) | Supports Needed | Recommendation |
 | :--- | :---: | :---: | :--- |
-| **PA12 Nylon (MJF / SLS)** | `~175 °C` | **None** | **Strongly Recommended** — ideal for passive cooling (`50–65 °C` continuous Pi 4B + UPS load), zero support marks inside hex nut slots, impact-resistant |
-| High-Temp SLA Resin (e.g. `9000HE` / `8228` / `HT`) | `~55–80 °C` | Yes (internal ceiling/boss) | Acceptable for prototype/bench use — clean internal resin/supports thoroughly from nut slots and M2.5 deep counterbores before assembly |
-| FDM (`PETG` / `ASA` / `ABS`) | `~75–100 °C` | Tree supports (boss & vents) | Viable on well-tuned printers; avoid `PLA` (`Tg ≈ 55 °C`) for enclosed passive operation |
+| **FDM `PETG` (`fdm_petg/` on Bambu P1S / A1 / H2D)** | `~75–80 °C` | Outer bottom pad only (`top_shell`/`gpio` **0 supports**) | **Best Value (~¥30 shipped)** — strong, ductile, zero warping under Pi 4B passive heat; use the 3 pre-oriented STLs in `fdm_petg/` |
+| **SLS `3201PA-F` / MJF `PA12` Nylon (root STLs)** | `147–175 °C` | **None** | **Best Industrial Finish** — includes zero-tape PA12 tripod snap-tongue & isotropic powder strength; `3201PA-F` (dark gray) is ~28% cheaper than HP MJF `PA12` |
+| Standard SLA Resin (`9000HE` / `9600`) | `~59–60 °C` | Yes | **Not recommended** for v3.4 (brittle for direct-tap threads & thin snap-tongue; tight thermal margin) |
+| FDM `PLA` | `~52–55 °C` | — | **Avoid** (creeps under sustained screw/tripod tension & softens near passive-cooled electronics) |
 
 ---
 
-## 2. Compatible Electronics & Fastener BOM
+## 2. Compatible Electronics, Fasteners & Tools (Streamlined — Zero M2.5 Nuts!)
 
-### Electronics Stack
-
-| Component | Spec / Notes |
-| :--- | :--- |
-| SBC | Raspberry Pi 4B (`85 × 56 mm`) with low-profile passive heatsinks (`≤ 6 mm` tall) |
-| UPS | Waveshare **UPS HAT (D)** with 2× `21700` Li-ion cells (`26.5 mm` lower standoffs, `7.5 mm` inter-board standoffs; **remove the 2.0 mm bottom acrylic plate**) |
-| Camera | Official **Raspberry Pi Camera Module 3 (Standard)** (`25.0 × 23.862 mm`) + stock `150 mm` 15-pin CSI ribbon |
-| HID Dongle | `CH340 + CH9329` USB-A plug (`≤ 15.0 × 8.5 mm` boot fits the `35.0 mm` merged dual-USB rear window) |
-| Tripod | Standard `1/4"-20` desktop tripod (e.g. Ulanzi MT-08, `Ø29 mm` rubber pad, `5.5 mm` exposed thread) |
-
-### Fasteners & Tools
-
-| Item | Spec | Qty | Installation Point |
+| Item | Spec | Qty | Installation Point / Notes |
 | :--- | :--- | :---: | :--- |
-| Bottom UPS mounting screws | `M2.5 × 8 mm` pan/socket head | 4 | Through bottom counterbores into UPS lower brass standoffs |
-| Shell clamping screws | `M2.5 × 16 mm` socket/pan head (`head Ø ≤ 4.8 mm`) | 4 | Through 4 corner `26.5 mm` deep `Ø5.6 mm` counterbores |
-| Shell clamping hex nuts | `M2.5` standard hex nut (`AF 5.0 mm`, `T 2.0 mm`) | 4 | Slide into `top_shell` 4 corner side pockets (`Z = 40.1..42.5`) |
-| Camera & GPIO cover screws | `M2 × 6 mm` pan/socket head (`head Ø ≤ 4.0 mm`) | 6 | 4× CM3 front counterbores + 2× GPIO cover ears |
-| Camera & GPIO hex nuts | `M2` standard hex nut (`AF 4.0 mm`, `T 1.6 mm`) | 6 | 4× behind CM3 PCB + 2× inside `top_shell` sealed-bottom `-Y` pockets |
-| Tripod captive nut | `1/4"-20` stainless hex nut (`AF 11.05 mm`, `T 4.76 mm`) | 1 | Slide horizontally into `+X` tripod boss channel (`Z = -5.0..0.0`) |
-| **Required Screwdriver Bit** | **Slim `Ø4.0 mm` shaft, exposed length `≥ 30 mm`** (e.g., `C4 × 45 mm` extended bit) | 1 | Standard `C4 × 28 mm` short bits (`~17 mm` reach) and `6.35 mm` C6.3 bits **cannot** reach the bottom of the `26.5 mm` deep `Ø5.6 mm` corner counterbores! |
+| SBC + UPS | Raspberry Pi 4B + Waveshare **UPS HAT (D)** (2× `21700`, low heatsinks `≤ 6 mm`) | 1 set | **Remove 2.0 mm bottom acrylic plate**; set `OMNIBOT_CAMERA_ROTATION=180` (zero-CPU hardware `hflip+vflip`) |
+| Camera & Ribbon | Official **Camera Module 3 Standard** + stock `150 mm` stiff PET CSI ribbon | 1 set | Keep ribbon **pre-plugged** into CM3; mounted **180° inverted (ribbon UP `+Z`)** in built-in L-cradles |
+| Bottom UPS screws (`F1`) | `M2.5 × 8 mm` pan/socket head (**no nuts**) | 4 | Through `Ø5.6 mm` bottom inner shallow counterbores into UPS lower brass standoffs |
+| Shell clamping (`F2`) | **`M2.5 × 20 mm`** (`head Ø ≤ 4.8 mm`, **no nuts!**) | 4 | Direct-tap into `top_shell` `Ø2.20 × 12 mm` PA12 posts (`8.0 mm` = ~17 threads; `M2.5×18` also ideal, `M2.5×16` works as fallback) |
+| Camera mounting (`F3`) | **`M2 × 8 mm`** (`head Ø ≤ 4.0 mm`) + `M2` hex nut (`AF 4.0`, `T 1.6`) | 4 sets | Pre-insert top 2 as hanging studs, finger-start top 2 nuts, tweezers for bottom 2 nuts |
+| GPIO cover (`F4`) | `M2 × 6 mm` (`head Ø ≤ 4.0 mm`, **no nuts!**) | 2 | Direct-tap vertically into PA12 `Ø1.78 mm` through-holes on `top_shell` |
+| Tripod captive nut (`F5`) | `1/4"-20` stainless hex nut (**`5.60 mm` thick × `11.05 mm` AF**) | 1 | One-thumb push from `+X` until **"CLICK"** past PA12 snap-tongue (`>4 kgf` retention, zero tape!) |
+| Required Tools (`T1`) | **Slim `Ø4.0 × ≥ 45 mm` Phillips bit** (MiJia C4 45 mm) + **pointed tweezers** | 1 each | Long slim bit reaches `26.5 mm` corner counterbores; tweezers assist lower CM3 M2 nuts & `microSD` removal |
 
 ---
 
-## 3. Step-by-Step Assembly SOP
+## 3. Streamlined 6-Step Assembly Overview (3D Diagrams in `omnibot_v3_4_assembly_manual.pdf`)
 
-1. **Pre-load captive nuts (before installing PCBs)**:
-   - Slide the `1/4"-20` hex nut horizontally from the rear (`+X`) into the `bottom_chassis` tripod boss until centered over the bottom thread hole.
-   - Slide 4× `M2.5` hex nuts into the 4 corner pockets of `top_shell` and 2× `M2` hex nuts into the 2 sealed-bottom GPIO pockets along `+Y` (slide in from the `-Y` inside opening).
-2. **Mount Camera Module 3 (`0°` upright, ribbon DOWN)**:
-   - Seat CM3 inside the front (`-X`) wall of `top_shell` with the **CSI ribbon connector facing DOWN (`-Z`)** so the lens centers at `Z = 48.15 mm` and the PCB sits inside `Z = 38.69..62.55 mm` (`OMNIBOT_CAMERA_ROTATION=0`, zero software flip).
-   - Fasten from the outside with 4× `M2 × 6 mm` screws + 4× `M2` nuts behind the PCB (the built-in `1.0 mm` standoffs protect SMD components).
-3. **Install UPS + Pi 4B stack in `bottom_chassis`**:
-   - Remove the bottom acrylic plate from the UPS HAT (D) so the 4 lower `26.5 mm` brass standoffs rest directly on the `bottom_chassis` inner floor (`Z = 3.0 mm`).
-   - Fasten from underneath with 4× `M2.5 × 8 mm` screws.
-4. **Connect CSI ribbon & route neatly**:
-   - Plug the `150 mm` CSI ribbon into both CM3 and Pi 4B (`CAMERA` port), gently folding the slack in the `10.58 mm` front gap between the CM3 PCB (`X = -50.08`) and Pi 4B left edge (`X = -39.5`).
-5. **Close `top_shell` onto `bottom_chassis`**:
-   - Engage the 3-point triangle alignment lugs (`(-40.5, ±Y)`, `(36.5, +Y)`) along `Z_SPLIT = 38.5 mm` until flush.
-   - Tighten 4× `M2.5 × 16 mm` corner screws from the bottom using a `≥ 45 mm` slim bit (`Ø4.0 mm`). If using an electric driver on resin/plastic, use the lowest torque setting (`≤ 0.05 N·m`) and hand-snug the final half-turn.
-6. **Attach GPIO dust cover**:
-   - Drop `gpio_cover` into the `+Y` L-notch and secure with 2× `M2 × 6 mm` screws (remove anytime for UART/I2C/GPIO debugging).
+1. **Mount 180° inverted CM3 in built-in L-cradles** (ribbon pre-plugged UP `+Z`): Pre-insert top `2× M2×8` as studs, rest CM3 in L-cradles, finger-start top `2× M2` nuts, then tweezers for bottom `2× M2` nuts.
+2. **Install Pi 4B + UPS HAT (D)**: Confirm `UPS=OFF`, `microSD` seated, acrylic bottom plate removed; drop stack straight into `bottom_chassis`, **tilt `90°` onto the flat `+Y` wall** (brace fingers on RJ45/USB metal cages), drive `4× M2.5×8` diagonal-first.
+3. **Plug stock `150 mm` stiff PET ribbon into natural `∩` arch (ZERO creases)**: Blue backing faces Ethernet/USB (`+X`); optionally flip `ON` to bench-test live camera, then **flip back `OFF` before closing**.
+4. **Drop bare `top_shell` straight down & direct-tap `4× M2.5×20`**: Peek through the **open `55 mm` GPIO window** to verify ribbon tracks under the 4 ceiling rails; flip onto the **dead-flat `top_shell` roof**, press gently, drive `4× M2.5×20` diagonal-first (low torque, hand-snug last half-turn; on future reassembly, reverse half-turn until you feel the click into existing threads).
+5. **Attach `gpio_cover` (`2× M2×6`, zero nuts)**: Drive straight down into `Ø1.78 mm` PA12 through-holes.
+6. **Click-in `1/4"-20` tripod nut, mount MT-08 & verify**: One-thumb push nut until **CLICK**; thread MT-08 (~3.1 turns); plug `UPS 5V IN` Type-C (lower-right) + rear `CH340/CH9329` USB-A; confirm `OMNIBOT_CAMERA_ROTATION=180` on `http://raspi.local:8765/debug`.
 
 ---
 
-## 4. What Changed in v3.1 & OpenCASCADE Verification
+## 4. Verification Summary (`OpenCASCADE 7.9.3` + `trimesh` + Joint DFMA Flagship Red-Team)
 
-| Fix / Feature | v3.0 Issue | v3.1 Engineering Fix | OpenCASCADE Verification |
-| :--- | :--- | :--- | :--- |
-| **CM3 Official Offset** | Symmetrical `±6.25 mm` holes shifted lens `6.15 mm` off center | Matched official Raspberry Pi CM3 Standard drawing (`Z_lens = 48.15`, `Z_holes = 48.05 / 60.55`, PCB `38.69..62.55`, hood `16.2 × 16.2` clears `Ø4.2` counterbores by `0.30 mm`) | `0.0 mm³` interference; `+X` insertion unobstructed |
-| **Tripod `1/4"-20` Nut Slot** | `3.0 mm` throat blocked `4.76 mm` nut insertion | Raised tripod boss to `6.5 mm` (`1.5 mm` lip + `5.0 mm` full-open `+X` slot `Z = -5.0..0.0`), removed internal `roof_block` (solid `3.0 mm` floor shields cells with `5.50 mm` clearance) | `+X` 24-step sweep: `0.0 mm³` overlap; `5.50 mm` cell clearance |
-| **Rear Corner Posts** | Tight clearance to Pi 4B USB2 metal shroud | Shifted rear posts to `(50.1, ±31.1)`, `R = 4.6 mm` | Exact clearance `top_shell ↔ rpi4b_usb2 = 1.15 mm` |
-| **Shell Alignment Lugs** | No split-line shear registration | Added 3-point triangle lugs (`1.1 × 6.0 × 1.5 mm`) with `0.25 mm` mating pockets | `+Z` 16-step `top_shell` sweep: `0.0 mm³` overlap |
-| **Right `-Y` Window** | Fragile `2.5 mm` cantilever strip + tight Pi USB-C left edge | Merged continuous `49.7 mm` window (`OFF/ON + 5V OUT + 5V IN`) + widened Pi cutout left edge to `X = -35.5` | `min_wall = 1.10 mm` (`bottom_chassis`), `0` slivers |
-| **GPIO M2 Nut Pockets** | Open-bottom pockets risked metal nut falling onto live Pi 4B | Added `1.2 mm` solid bottom floor (`Z = 58.3..59.5`) + `30°`-aligned `-Y` side-slide hex pockets | `0.0 mm³` overlap across `0..-15 mm` `-Y` slide |
-
-### Verification Summary (`gemcad_check_step` + `trimesh`, OpenCASCADE 7.9.3)
-
-- **B-Rep validity**: `36 / 36` valid closed solids (`0` open shells, `0` invalid solids).
-- **Interference & connectivity**: `0 / 630` colliding pairs (`max_interference = 0.0 mm³`), `1` single mechanically connected component.
-- **DFM (`process="mjf"`, `min_wall ≥ 0.8 mm`)**: **PASS** (`bottom_chassis` min `1.10 mm`, `top_shell` min `1.20 mm`, `gpio_cover` min `2.00 mm`, `0` sharp slivers / knife edges).
-- **Printable STLs**: All 3 printable STLs verified `is_watertight = True` & `is_volume = True`.
+- **B-Rep validity & full assembly**: `41 / 41` valid closed solids (`0` open shells), `0 / 820` colliding pairs (`0.0 mm³`), `1` mechanically connected component, `spatial_audit_passed = True`.
+- **High-density 400-ray Printable MJF DFM**: **`passed = True`, `0` findings, `0` knife edges** (`bottom_chassis` `p01 = 1.40 mm`, `min_wedge = 67.22°`; `top_shell` `min = 1.45 mm`, `p01 = 2.00 mm`, rear post wall **`3.02 mm`**, `0` acute edges; `gpio_cover` `min = 2.00 mm`).
+- **Dynamic sweeps**: `5 / 5` rigid linear sweeps (`top_shell +z`, `gpio_cover +z`, `rpi4b/ups/21700 +z`) + 2-stage CM3 sweep (`+x 10 mm → +z 40 mm`) all **`0.0000 mm³`**; seated `tripod_nut` **`0.0000 mm³`** (`+0.82 mm` behind snap-tongue; `~4.8 N` click-in, `>40 N` retention, `1.76%` PA12 elastic strain).
+- **Printable STLs**: All 3 STLs independently verified `is_watertight = True` & `is_volume = True`.
 
 ---
 
 ## 5. Regenerating STL / STEP Files
 
-Requires Python 3.10+ with `build123d` (and `cadquery-ocp`):
-
 ```bash
 cd enclosure_v3_final
 python3 omnibot_enclosure_v3_final.py
 ```
-
-Running the script regenerates the 3 printable STL files in the same directory using relative paths (`Path(__file__).resolve().parent`). To also export the color-coded `.step` assembly and orthogonal/section renders, execute via GemCAD MCP (`cadquery_or_build123d_execute`) or call `export_step(result, "omnibot_v3_assembly.step")`.

@@ -16,7 +16,7 @@
    └── calls MCP stdio --> omnibot_mcp/         (v0.5.0 · zero-dep Python >=3.9, 14 tools)
                               └── HTTP + Bearer AuthKey + X-Request-Id (LAN mDNS / IP)
                                      └── omnibot_device/  (v0.7.2 · Pi 4B ARM64 Docker, 28 routes)
-                                            └── housed in enclosure_v3_final/ (v3.1 · passive CAD)
+                                            └── housed in enclosure_v3_final/ (v3.4 · passive CAD · PA12 MJF + FDM PETG)
 
 [Black-Box Evaluation Only]
    omnibot_benchmark/ (v0.1.0 · zero-dep Python >=3.9) --evaluates--> device + mcp + skill
@@ -25,7 +25,7 @@
 
 | Directory | Current Version | Owns | Subproject Agent Guide |
 | :--- | :---: | :--- | :--- |
-| `enclosure_v3_final/` | `v3.1` | Build123d CAD source, 3 printable STLs, STEP, preview renders | [`enclosure_v3_final/AGENTS.md`](enclosure_v3_final/AGENTS.md) |
+| `enclosure_v3_final/` | `v3.4` | Build123d CAD source, 3 PA12 MJF STLs + `fdm_petg/` 3 pre-oriented FDM PETG STLs, STEP, 3D HLR IKEA manual PDF, 1:1 A4 sheet | [`enclosure_v3_final/AGENTS.md`](enclosure_v3_final/AGENTS.md) |
 | `omnibot_device/` | `v0.7.2` | FastAPI daemon, Picamera2/V4L2 MJPEG, BMP OCR, CH9329 HID, UPS/thermals, `/debug` | [`omnibot_device/AGENTS.md`](omnibot_device/AGENTS.md) |
 | `omnibot_mcp/` | `v0.5.0` | Stdlib MCP stdio server, Keep-Alive negotiation, 14 tools, JSON-RPC 2.0 | [`omnibot_mcp/AGENTS.md`](omnibot_mcp/AGENTS.md) |
 | `omnibot_skill/` | `v3.1` | Single source of truth `SKILL.md` + `install_links.sh` (4-client symlinks) | [`omnibot_skill/AGENTS.md`](omnibot_skill/AGENTS.md) |
@@ -88,7 +88,7 @@ docker exec omnibot_device python3 -m unittest discover -s /app/tests -v
 PYTHONPATH=omnibot_benchmark /usr/bin/python3 -m omnibot_benchmark.micro_runner --url http://raspi.local:8765
 
 # 5. Enclosure CAD (requires Build123d + OpenCASCADE / GemCAD MCP; see enclosure_v3_final/AGENTS.md)
-# Must pass: 36/36 valid solids, 0/630 collisions, DFM MJF passed, 6/6 insertion sweeps 0.0 mm^3, 3 watertight STLs
+# Must pass: 41/41 valid solids, 0/820 collisions, 400-ray printable MJF DFM 0 findings, dynamic sweeps 0.0 mm^3, 3+3 watertight STLs (MJF & FDM PETG)
 ```
 
 ---

@@ -5,9 +5,9 @@
 > **Full Architecture, Electrical Spec, BOM Links & Benchmark Methodology**:
 > [OmniBot-Pi Technical Design Doc (Feishu Wiki)](https://my.feishu.cn/wiki/RBqVw1BNGirLrmkZ3RTcCQoJnkd)
 
-| Enclosure v3.1 4-View (`PA12 MJF` Recommended) | XZ Cross-Section (Passive Cooling, Zero-Interference) |
+| Enclosure v3.4 4-View (`PA12 MJF/SLS` & `FDM PETG`) | XZ Cross-Section (Inverted CM3, 150 mm Ribbon Arch, 0 Collisions) |
 | :---: | :---: |
-| ![Enclosure v3.1 4-View](enclosure_v3_final/omnibot_v3_assembly_views.png) | ![Enclosure v3.1 XZ Section](enclosure_v3_final/omnibot_v3_assembly_section_views.png) |
+| ![Enclosure v3.4 4-View](enclosure_v3_final/omnibot_v3_assembly_views.png) | ![Enclosure v3.4 XZ Section](enclosure_v3_final/omnibot_v3_assembly_section_views.png) |
 
 ---
 
@@ -15,7 +15,7 @@
 
 | Directory | Version | Role | Verification Status |
 | :--- | :---: | :--- | :--- |
-| [`enclosure_v3_final/`](enclosure_v3_final/README.md) | `v3.1` | Build123d parametric 3-piece passive-cooling tripod enclosure | OpenCASCADE `36/36` valid solids, `0/630` collisions, `6/6` insertion sweeps, 3 watertight STLs |
+| [`enclosure_v3_final/`](enclosure_v3_final/README.md) | `v3.4` | Build123d 3-piece passive-cooling enclosure (`PA12 MJF/SLS` + `fdm_petg/` Bambu PETG) + true 3D HLR IKEA manual PDF | OpenCASCADE `41/41` valid solids, `0/820` collisions, 400-ray MJF DFM `0` findings, FDM PETG `top_shell 1.3%` / `gpio 0.0%` overhang, 1:1 A4 physical photo verified |
 | [`omnibot_device/`](omnibot_device/README.md) | `v0.7.2` | Self-contained ARM64 Docker hardware daemon (28 REST routes + `/debug` UI) | `37/37` unit tests PASS; published on Docker Hub (`csugulo/omnibot_device:0.7.2`) |
 | [`omnibot_mcp/`](omnibot_mcp/README.md) | `v0.5.0` | Zero-dependency Python (`≥ 3.9`) stdlib MCP stdio server (14 tools) | `7/7` `-W error` unit & stdio tests PASS |
 | [`omnibot_skill/`](omnibot_skill/README.md) | `v3.1` | Cross-client, task-agnostic operation SOP (`SKILL.md`, 55 lines) + symlink installer | `install_links.sh` verified across 4 AI clients; CI firewall 0 leaks |
@@ -30,10 +30,10 @@ See [Feishu Wiki Ch. 4](https://my.feishu.cn/wiki/RBqVw1BNGirLrmkZ3RTcCQoJnkd) f
 | Component | Required Spec |
 | :--- | :--- |
 | **Compute** | Raspberry Pi 4B (4 GB+, Debian 13 `trixie` ARM64 + Docker Engine) + 5× thin aluminum heatsinks |
-| **Vision** | Official Raspberry Pi Camera Module 3 (Sony `IMX708` 12MP AF, 75° standard) + 150 mm CSI ribbon |
+| **Vision** | Official Raspberry Pi Camera Module 3 (Sony `IMX708` 12MP AF, 75° standard, mounted 180° inverted — set `OMNIBOT_CAMERA_ROTATION=180`) + stock 150 mm stiff PET CSI ribbon |
 | **HID Bridge** | USB-A to USB-A `CH340 + CH9329` hardware HID cable (`/dev/ttyUSB0`, zero power backfeed) |
 | **UPS Power** | Waveshare UPS HAT (D) (`INA219 @ 0x43`, `MCU @ 0x2d`, 2× 21700 cells) + 5V/3A USB-C PSU |
-| **Enclosure & Mount** | 3D-printed `v3.1` 3-piece shell (`PA12 MJF` recommended) + `1/4"-20` tripod (e.g. Ulanzi MT-08) |
+| **Enclosure & Mount** | 3D-printed `v3.4` 3-piece shell (`PA12 MJF / SLS 3201PA-F` or Bambu `FDM PETG`) + `1/4"-20` tripod (`5.60 mm` thick hex nut, e.g. Ulanzi MT-08) + `4× M2.5×20` & `4× M2×8` screws (zero M2.5 nuts) |
 
 ---
 
@@ -46,7 +46,9 @@ git clone https://github.com/csugulo/omnibot.git
 cd omnibot
 ```
 
-If 3D printing the enclosure, upload **only** the 3 printable STLs in [`enclosure_v3_final/`](enclosure_v3_final/README.md) (`omnibot_v3_bottom_chassis.stl`, `omnibot_v3_top_shell.stl`, `omnibot_v3_gpio_cover.stl`) and select **`PA12 MJF`**.
+If 3D printing the enclosure, choose one of the two verified `v3.4` manufacturing packages in [`enclosure_v3_final/`](enclosure_v3_final/README.md) and follow the 4-page 3D illustrated manual ([`omnibot_v3_4_assembly_manual.pdf`](enclosure_v3_final/omnibot_v3_4_assembly_manual.pdf)):
+- **Industrial Nylon (`PA12 MJF` or `SLS 3201PA-F`)**: upload the 3 STLs in `enclosure_v3_final/` (`omnibot_v3_bottom_chassis.stl`, `omnibot_v3_top_shell.stl`, `omnibot_v3_gpio_cover.stl`) — includes integrated PA12 tripod snap-tongue.
+- **Budget FDM (`Bambu PETG`, ~¥30 shipped)**: send the 3 pre-oriented (`Z=0`) STLs in `enclosure_v3_final/fdm_petg/` (`4 wall loops`, `25% Gyroid`, `On Build Plate Only` support on `bottom_chassis` only).
 
 ### Step 2 — Start `omnibot_device` on Raspberry Pi
 

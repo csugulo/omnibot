@@ -181,10 +181,9 @@ DEBUG_HTML = """<!doctype html>
       <div class="field">
         <label>预览分辨率</label>
         <select id="selPreviewSize" onchange="onPreviewSizeChange()">
-          <option value="640x360">640 × 360 (≤120fps)</option>
-          <option value="1280x720" selected>1280 × 720 (≤120fps)</option>
-          <option value="1920x1080">1920 × 1080 (≤56fps)</option>
-          <option value="2304x1296">2304 × 1296 (≤56fps)</option>
+          <option value="640x360">640 × 360 (满画幅 ≤56fps)</option>
+          <option value="1280x720">1280 × 720 (满画幅 ≤56fps)</option>
+          <option value="1920x1080" selected>1920 × 1080 (满画幅 ≤30fps)</option>
         </select>
       </div>
       <div class="field">
@@ -195,8 +194,8 @@ DEBUG_HTML = """<!doctype html>
         </select>
       </div>
       <div class="field">
-        <label>预览帧率 <span id="lblFps">20 / 120 fps</span></label>
-        <input id="rngFps" type="range" min="1" max="120" step="1" value="20" oninput="updateFpsLabel()"/>
+        <label>预览帧率 <span id="lblFps">30 / 30 fps</span></label>
+        <input id="rngFps" type="range" min="1" max="30" step="1" value="30" oninput="updateFpsLabel()"/>
       </div>
       <div class="field">
         <label>流画质 (JPEG) <span id="lblQ">80</span></label>
@@ -205,17 +204,17 @@ DEBUG_HTML = """<!doctype html>
       <div class="field">
         <label>对焦模式</label>
         <select id="selAfMode" onchange="onAfModeChange()">
-          <option value="continuous">连续自动 (continuous)</option>
-          <option value="auto">单次自动 (auto)</option>
+          <option value="continuous">智能防风箱连续 (continuous)</option>
+          <option value="auto">单次定点锁焦 (auto)</option>
           <option value="manual">手动锁焦 (manual)</option>
         </select>
       </div>
       <div class="field">
         <label>对焦范围</label>
         <select id="selAfRange">
-          <option value="full">全范围 (full)</option>
-          <option value="normal">常规 (normal)</option>
-          <option value="macro">微距 (macro)</option>
+          <option value="normal" selected>常规 (normal · 12cm–∞)</option>
+          <option value="macro">微距 (macro · 10–40cm)</option>
+          <option value="full">全范围 (full · 10cm–∞)</option>
         </select>
       </div>
       <div class="field">
@@ -284,7 +283,7 @@ if (new URLSearchParams(location.search).has("token") && window.history && histo
   history.replaceState(null, "", location.pathname);
 }
 
-let state = {rotate: 0, rotateLocked: false, grid: true, lastLp: 2.5, afWindow: null, calibration: null, maxFpsBySize: {"640x360": 120, "1280x720": 120, "1920x1080": 56, "2304x1296": 56}};
+let state = {rotate: 0, rotateLocked: false, grid: true, lastLp: 2.5, afWindow: null, calibration: null, maxFpsBySize: {"640x360": 56, "1280x720": 56, "1920x1080": 30}};
 let formInitialized = false;
 let calibMode = false;
 let points = [];
@@ -452,15 +451,15 @@ async function applyCameraSettings() {
 }
 
 async function resetDefaults() {
-  document.getElementById("selPreviewSize").value = "1280x720";
+  document.getElementById("selPreviewSize").value = "1920x1080";
   document.getElementById("selStillSize").value = "4608x2592";
-  document.getElementById("rngFps").max = "120";
-  document.getElementById("rngFps").value = 20;
+  document.getElementById("rngFps").max = "30";
+  document.getElementById("rngFps").value = 30;
   updateFpsLabel();
   document.getElementById("rngQ").value = 80;
   document.getElementById("lblQ").textContent = "80";
   document.getElementById("selAfMode").value = "continuous";
-  document.getElementById("selAfRange").value = "full";
+  document.getElementById("selAfRange").value = "normal";
   document.getElementById("rngLp").disabled = true;
   await applyCameraSettings();
 }
@@ -607,7 +606,13 @@ document.getElementById("overlay").addEventListener("click", async (e) => {
     const cam = await resp.json();
     const dStr = cam.dist_cm ? (cam.dist_cm + " cm") : "∞";
     const msStr = (typeof cam.af_elapsed_ms === "number") ? ` · ${cam.af_elapsed_ms}ms` : "";
-    msg.textContent = `已区域对焦：${cam.lens_position} D (≈${dStr}) · FoM=${(cam.focus_fom || 0).toLocaleString()}${msStr}`;
+    const shStr = (typeof cam.sharpness === "number") ? ` · 锐度=${Math.round(cam.sharpness).toLocaleString()}` : "";
+    const fbStr = cam.roi_fallback ? ` [${cam.roi_fallback}]` : "";
+    if (cam.low_texture) {
+      msg.textContent = `⚠ 低纹理区域（白墙/纯色），保持 ${cam.lens_position} D (≈${dStr})${msStr}`;
+    } else {
+      msg.textContent = `已智能对焦：${cam.lens_position} D (≈${dStr})${shStr} · FoM=${(cam.focus_fom || 0).toLocaleString()}${msStr}${fbStr}`;
+    }
     if (cam.af_mode === "manual") syncFormFromCam(cam);
     poll();
   } else {
@@ -694,7 +699,11 @@ async function runAF() {
     if (r.ok) {
       const cam = await r.json();
       const dStr = cam.dist_cm ? (cam.dist_cm + " cm") : "∞";
-      document.getElementById("settingsMsg").textContent = `已重置全画幅对焦：${cam.lens_position} D (≈${dStr})`;
+      const msStr = (typeof cam.af_elapsed_ms === "number") ? ` · ${cam.af_elapsed_ms}ms` : "";
+      const shStr = (typeof cam.sharpness === "number") ? ` · 锐度=${Math.round(cam.sharpness).toLocaleString()}` : "";
+      document.getElementById("settingsMsg").textContent = cam.low_texture
+        ? `⚠ 低纹理画面，保持 ${cam.lens_position} D (≈${dStr})${msStr}`
+        : `已全画幅智能对焦：${cam.lens_position} D (≈${dStr})${shStr}${msStr}`;
       if (cam.af_mode === "manual") syncFormFromCam(cam);
     }
   } finally {

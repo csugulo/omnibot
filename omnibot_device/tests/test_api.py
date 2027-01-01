@@ -210,21 +210,21 @@ class TestDaemonAPI(unittest.TestCase):
         self.assertEqual(self.client.post("/debug/config", headers=hdr, json={"preview_fps": 121}).status_code, 422)
         self.assertEqual(self.client.post("/debug/config", headers=hdr, json={"af_mode": "invalid"}).status_code, 400)
 
-        # Sensor-mode dynamic FPS caps: 1280x720 -> <=120, 1920x1080/2304x1296 -> <=56
-        r_120 = self.client.post("/debug/config", headers=hdr, json={"preview_size": [1280, 720], "preview_fps": 120})
-        self.assertEqual(r_120.status_code, 200)
-        self.assertEqual(r_120.json()["target_fps"], 120)
-        self.assertEqual(r_120.json()["max_fps"], 120)
+        # Full-FOV sensor-mode dynamic FPS caps: 1280x720 -> <=56, 1920x1080 -> <=30
+        r_56 = self.client.post("/debug/config", headers=hdr, json={"preview_size": [1280, 720], "preview_fps": 56})
+        self.assertEqual(r_56.status_code, 200)
+        self.assertEqual(r_56.json()["target_fps"], 56)
+        self.assertEqual(r_56.json()["max_fps"], 56)
 
-        # Switching to 1920x1080 without preview_fps clamps 120 -> 56
+        # Switching to 1920x1080 without preview_fps clamps 56 -> 30
         r_clamp = self.client.post("/debug/config", headers=hdr, json={"preview_size": [1920, 1080]})
         self.assertEqual(r_clamp.status_code, 200)
-        self.assertEqual(r_clamp.json()["target_fps"], 56)
-        self.assertEqual(r_clamp.json()["max_fps"], 56)
+        self.assertEqual(r_clamp.json()["target_fps"], 30)
+        self.assertEqual(r_clamp.json()["max_fps"], 30)
 
-        # Explicitly asking for 60 fps at 1920x1080 -> 400
+        # Explicitly asking for 45 fps at 1920x1080 -> 400
         self.assertEqual(
-            self.client.post("/debug/config", headers=hdr, json={"preview_size": [1920, 1080], "preview_fps": 60}).status_code,
+            self.client.post("/debug/config", headers=hdr, json={"preview_size": [1920, 1080], "preview_fps": 45}).status_code,
             400,
         )
 
@@ -232,10 +232,33 @@ class TestDaemonAPI(unittest.TestCase):
         r_tap = self.client.post("/debug/af", headers=hdr, json={"x": 0.72, "y": 0.35})
         self.assertEqual(r_tap.status_code, 200)
         self.assertEqual(r_tap.json()["af_window_norm"], [0.72, 0.35])
+        self.assertEqual(r_tap.json()["af_engine"], "smart_roi")
 
         r_full = self.client.post("/debug/af", headers=hdr)
         self.assertEqual(r_full.status_code, 200)
         self.assertIsNone(r_full.json()["af_window_norm"])
+
+        # Formal /v1/vision/focus API: point auto, manual lock, continuous, status, validation
+        r_f_pt = self.client.post("/v1/vision/focus", headers=hdr, json={"action": "auto", "x": 0.62, "y": 0.25})
+        self.assertEqual(r_f_pt.status_code, 200)
+        self.assertTrue(r_f_pt.json()["ok"])
+        self.assertEqual(r_f_pt.json()["af_window_norm"], [0.62, 0.25])
+
+        r_f_man = self.client.post(
+            "/v1/vision/focus", headers=hdr, json={"action": "manual", "lens_position": 2.75, "persist": True}
+        )
+        self.assertEqual(r_f_man.status_code, 200)
+        self.assertAlmostEqual(r_f_man.json()["lens_position"], 2.75, places=2)
+        self.assertEqual(r_f_man.json()["af_mode"], "manual")
+
+        self.assertEqual(
+            self.client.post("/v1/vision/focus", headers=hdr, json={"action": "manual"}).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post("/v1/vision/focus", headers=hdr, json={"action": "status"}).status_code,
+            200,
+        )
 
         # Clear calibration endpoint restores full physical view
         r_del = self.client.delete("/v1/vision/calibration", headers=hdr)
@@ -310,7 +333,7 @@ class TestDaemonAPI(unittest.TestCase):
                 os.environ.pop("OMNIBOT_PREVIEW_FPS", None)
                 hdr = {"Authorization": "Bearer persist-test-key"}
 
-                # 1. Clean start uses neutral defaults (rotate=0, fps=20)
+                # 1. Clean start uses neutral defaults (rotate=0, 1920x1080 @ 30fps)
                 s1 = Settings.from_env()
                 with TestClient(
                     create_app(settings=s1, camera=MockCameraManager(s1), power=StubPowerMonitor(), hid=MockHIDController(s1))
@@ -319,14 +342,15 @@ class TestDaemonAPI(unittest.TestCase):
                     self.assertEqual(st1["rotate"], 0)
                     self.assertEqual(st1["rotate_source"], "default")
                     self.assertFalse(st1["rotate_locked_by_env"])
-                    self.assertEqual(st1["target_fps"], 20)
+                    self.assertEqual(st1["preview_size"], [1920, 1080])
+                    self.assertEqual(st1["target_fps"], 30)
 
                     r = c1.post(
                         "/debug/config",
                         headers=hdr,
                         json={
                             "rotate": 180,
-                            "preview_size": [1920, 1080],
+                            "preview_size": [1280, 720],
                             "preview_fps": 45,
                             "af_mode": "manual",
                             "lens_position": 3.5,
@@ -344,10 +368,20 @@ class TestDaemonAPI(unittest.TestCase):
                     self.assertEqual(st2["rotate"], 180)
                     self.assertEqual(st2["rotate_source"], "persisted")
                     self.assertFalse(st2["rotate_locked_by_env"])
-                    self.assertEqual(st2["preview_size"], [1920, 1080])
+                    self.assertEqual(st2["preview_size"], [1280, 720])
                     self.assertEqual(st2["target_fps"], 45)
                     self.assertEqual(st2["af_mode"], "manual")
                     self.assertAlmostEqual(st2["manual_lens_position"], 3.5, places=2)
+
+                # 2b. Legacy persisted 2304x1296 @ 56fps auto-migrates to full-FOV 1920x1080 @ 30fps
+                (Path(td) / "camera_config.json").write_text(
+                    '{"rotate": 180, "preview_size": [2304, 1296], "preview_fps": 56}\n',
+                    encoding="utf-8",
+                )
+                s2b = Settings.from_env()
+                cam_mig = MockCameraManager(s2b)
+                self.assertEqual(cam_mig.preview_size, (1920, 1080))
+                self.assertEqual(cam_mig.preview_fps, 30)
 
                 # 3. Explicit non-empty env overrides persisted rotate
                 os.environ["OMNIBOT_CAMERA_ROTATE"] = "90"

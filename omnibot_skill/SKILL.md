@@ -6,17 +6,18 @@ description: >-
   enter firmware/BIOS menus, and send USB HID keyboard/mouse inputs via CH9329.
 ---
 
-# OmniBot-Pi 通用操作指南（v3.1）
+# OmniBot-Pi 通用操作指南（v3.2）
 
-`omnibot` MCP 暴露 **14 个工具**。无需先翻查外部 Schema 文件，直接按下方速查表调用工具。
+`omnibot` MCP 暴露 **15 个工具**。无需先翻查外部 Schema 文件，直接按下方速查表调用工具。
 
-## 1. 全量工具速查表（14 / 14）
+## 1. 全量工具速查表（15 / 15）
 
 | 工具 | 作用 | 核心参数 / 默认值 |
 | :--- | :--- | :--- |
 | `omni_discover` | 局域网探测设备（mDNS / 指定 URL） | `urls?: string[]`, `timeout_s=2.5` |
 | `omni_health` | 查询摄像头、HID/LED/E-STOP、UPS、温度 | `{}` |
 | `omni_capture` | 抓拍画面（支持高清与本地 OCR） | `highres=false`, `rectify=false`, `ocr=false`, `ocr_mode="general"\|"screen"`, `ocr_roi?: [x,y,w,h]` |
+| `omni_focus` | 光学局部/全局单次或连续对焦（防 LCD 抽风箱） | `action="auto"\|"manual"\|"continuous"\|"status"`, `x?, y?`（`[0..1]` 归一化坐标）, `box_ratio=0.16`, `af_range="normal"\|"macro"\|"full"`, `lens_position?` |
 | `omni_zoom` | 从缓存高清帧一次裁切 1–6 个局部 ROI | 单框 `x,y,w,h` **或** `boxes:[{x,y,w,h}]`（互斥），`frame_id?`, `ocr=false`, `ocr_mode="general"` |
 | `omni_wait_stable` | 轮询等待画面变化并稳定后返回帧 | `timeout_ms=4000`, `poll_interval_ms=120`, `min_wait_ms=0`, `rectify=true`, `ocr=false` |
 | `omni_calibrate_screen` | 管理屏幕四角透视标定（Homography） | `action: "status"\|"auto"\|"manual"\|"clear"`, `corners?: [[x,y]×4]` |
@@ -36,6 +37,7 @@ description: >-
 1. **按场景选视觉与 OCR 模式（真实世界 vs 电脑屏幕）**
    - **真实世界 / 通用场景**：`ocr: false` 获取自然原图；需识别纸张、标牌、白板等自然文字时传 `ocr: true, ocr_mode: "general"`（不做屏幕拉直与强制反色）。
    - **电脑屏幕 / 终端 / 固件界面**：导航/粗确认用 `highres: false`；读密集文字直接用 `highres: true, ocr: true, ocr_mode: "screen"`（仅对内部 OCR 灰度副本反色与屏幕检测，原始彩图不篡改）。`ocr.text` 已清晰可靠时直接采信，仅在字符存疑或需要局部细节时结合 `omni_zoom`（可复用返回的 `ocr.screen_box`）二次核验。
+   - **景深切换 / 明显虚焦**：若画面失焦或在前景实物与屏幕间切换景深，先在有纹理目标区域调用 `omni_focus(x, y)`，再执行 `omni_capture(highres=true)`。
 2. **合并确定性动作序列，压低往返轮次**
    - 把因果确定的连续键鼠与等待合并到单次 `omni_run_sequence`，不要在 `omni_run_sequence(capture_after=true)` 后立刻冗余调 `omni_capture`。
    - 填写输入框/命令行直接带 `press_enter: true` 提交；已知需要读字时直接一次 `highres: true` 抓拍；`interval_ms: 10` 为最快稳定串口节奏，无需人为放慢。

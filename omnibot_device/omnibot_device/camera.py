@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import abc
 import io
+import math
 import threading
 import time
 import uuid
@@ -15,6 +16,14 @@ import cv2
 import numpy as np
 
 from .config import VALID_ROTATIONS, Settings, load_camera_config, save_camera_config
+from .focus import (
+    FocusSample,
+    RANGE_BOUNDS,
+    SmartFocusResult,
+    display_point_to_frame_xy,
+    run_smart_focus,
+    score_y_plane_multiscale,
+)
 from .vision import (
     ScreenCalibration,
     apply_rotation,
@@ -29,11 +38,13 @@ from .vision import (
     save_calibration,
 )
 
+# Full-FOV sensor mode (2304x1296 2x2 binned, max 56 fps) locked for all preview presets.
+# Pi 4 /dev/video11 HW MJPEG caps width at 1920px and saturates around ~30fps at 1080p.
+FULL_FOV_SENSOR_SIZE: tuple[int, int] = (2304, 1296)
 PREVIEW_MAX_FPS_BY_SIZE: dict[tuple[int, int], int] = {
-    (640, 360): 120,
-    (1280, 720): 120,
-    (1920, 1080): 56,
-    (2304, 1296): 56,
+    (640, 360): 56,
+    (1280, 720): 56,
+    (1920, 1080): 30,
 }
 PREVIEW_SIZE_PRESETS: tuple[tuple[int, int], ...] = tuple(PREVIEW_MAX_FPS_BY_SIZE.keys())
 STILL_SIZE_PRESETS: tuple[tuple[int, int], ...] = (
@@ -42,6 +53,15 @@ STILL_SIZE_PRESETS: tuple[tuple[int, int], ...] = (
 )
 AF_MODES: tuple[str, ...] = ("continuous", "auto", "manual")
 AF_RANGES: tuple[str, ...] = ("normal", "macro", "full")
+FOCUS_ACTIONS: tuple[str, ...] = ("auto", "manual", "continuous", "status")
+
+
+def _lores_size_for_main(main_size: tuple[int, int]) -> tuple[int, int]:
+    """Return 16-aligned hardware lores YUV420 dimensions <= main_size for zero-copy Smart AF."""
+    mw, mh = int(main_size[0]), int(main_size[1])
+    if mw >= 1280 and mh >= 720:
+        return (960, 544)
+    return (min(mw, 640), min(mh, 368))
 
 # Frames larger than 8 MB (e.g. 12MP raw BGR = 35.8 MB) are demoted to JPEG q=96 (~1.5 MB)
 # once a newer frame is cached, slashing ring-buffer RSS by ~85% while keeping zoom instant on latest frame.
@@ -178,9 +198,10 @@ class CameraBackend(abc.ABC):
         self.preview_fps: int = settings.preview_fps
         self.preview_quality: int = 80
         self.af_mode: str = "continuous"
-        self.af_range: str = "full"
+        self.af_range: str = "normal"
         self.manual_lens_position: float = 2.5
         self.af_window_norm: list[float] | None = None
+        self._focus_box_ratio: float = 0.16
 
         self._load_persisted_camera_config()
 
@@ -212,6 +233,9 @@ class CameraBackend(abc.ABC):
             ps = saved.get("preview_size")
             if isinstance(ps, list) and len(ps) == 2:
                 sz = (int(ps[0]), int(ps[1]))
+                # Auto-migrate legacy 2304x1296 preview (exceeded Pi 4 /dev/video11 1920px HW width limit)
+                if sz == (2304, 1296):
+                    sz = (1920, 1080)
                 if sz in PREVIEW_SIZE_PRESETS:
                     self.preview_size = sz
             ss = saved.get("still_size")
@@ -273,6 +297,18 @@ class CameraBackend(abc.ABC):
 
     @abc.abstractmethod
     def trigger_af(self, x: float | None = None, y: float | None = None) -> dict[str, Any]: ...
+
+    @abc.abstractmethod
+    def smart_focus(
+        self,
+        action: str = "auto",
+        x: float | None = None,
+        y: float | None = None,
+        box_ratio: float | None = None,
+        af_range: str | None = None,
+        lens_position: float | None = None,
+        persist: bool = False,
+    ) -> dict[str, Any]: ...
 
     @abc.abstractmethod
     def register_stream_client(self) -> None: ...
@@ -575,38 +611,47 @@ def _libcamera_af_controls(
     frame_duration_us: int,
     af_window: tuple[int, int, int, int] | None = None,
 ) -> dict[str, Any]:
+    """Drive IMX708 VCM in deterministic Manual+Fast mode so SmartFocusEngine owns AF (zero PDAF hunting)."""
     from libcamera import controls  # type: ignore
 
-    mode_map = {
-        "continuous": controls.AfModeEnum.Continuous,
-        "auto": controls.AfModeEnum.Auto,
-        "manual": controls.AfModeEnum.Manual,
-    }
-    range_map = {
-        "normal": controls.AfRangeEnum.Normal,
-        "macro": controls.AfRangeEnum.Macro,
-        "full": controls.AfRangeEnum.Full,
-    }
-    ctrls: dict[str, Any] = {
-        "AfMode": mode_map[af_mode],
-        "AfRange": range_map[af_range],
+    _ = (af_mode, af_range, af_window)
+    return {
+        "AfMode": controls.AfModeEnum.Manual,
+        "AfSpeed": controls.AfSpeedEnum.Fast,
+        "AfMetering": controls.AfMeteringEnum.Auto,
+        "LensPosition": round(max(0.0, min(10.0, float(lens_position))), 3),
         "FrameDurationLimits": (frame_duration_us, frame_duration_us),
     }
-    if af_mode == "manual":
-        ctrls["LensPosition"] = float(lens_position)
-        ctrls["AfMetering"] = controls.AfMeteringEnum.Auto
-    else:
-        ctrls["AfSpeed"] = controls.AfSpeedEnum.Fast
-        if af_window is not None:
-            ctrls["AfMetering"] = controls.AfMeteringEnum.Windows
-            ctrls["AfWindows"] = [af_window]
-        else:
-            ctrls["AfMetering"] = controls.AfMeteringEnum.Auto
-    return ctrls
+
+
+def _thumb_diff(a: np.ndarray | None, b: np.ndarray | None) -> float:
+    if a is None or b is None or a.shape != b.shape:
+        return 0.0
+    return float(np.mean(cv2.absdiff(a, b))) / 255.0
+
+
+def _roi_thumb_diff(
+    a: np.ndarray | None,
+    b: np.ndarray | None,
+    fx: float,
+    fy: float,
+    ratio: float,
+) -> float:
+    if a is None or b is None or a.shape != b.shape:
+        return 0.0
+    h, w = a.shape[:2]
+    r = max(0.16, min(0.60, float(ratio)))
+    bw = max(16, int(round(w * r)))
+    bh = max(12, int(round(h * r)))
+    cx = int(round(max(0.0, min(1.0, fx)) * w))
+    cy = int(round(max(0.0, min(1.0, fy)) * h))
+    x0 = max(0, min(w - bw, cx - bw // 2))
+    y0 = max(0, min(h - bh, cy - bh // 2))
+    return float(np.mean(cv2.absdiff(a[y0 : y0 + bh, x0 : x0 + bw], b[y0 : y0 + bh, x0 : x0 + bw]))) / 255.0
 
 
 class PiCameraManager(CameraBackend):
-    """Hardware Picamera2 singleton with /dev/video11 V4L2 MJPEGEncoder zero-copy fan-out."""
+    """Hardware Picamera2 singleton with full-FOV 1080p/720p V4L2 MJPEG + zero-copy lores SmartFocus."""
 
     def __init__(self, settings: Settings) -> None:
         super().__init__(settings)
@@ -621,6 +666,8 @@ class PiCameraManager(CameraBackend):
         self._encoder: Any = None
         self._streaming_active = False
         self._hw_encoding = False
+        self._has_lores = False
+        self._lores_size: tuple[int, int] = _lores_size_for_main(self.preview_size)
         self._encoder_mode = "idle"
 
         self._stream_clients = 0
@@ -637,6 +684,35 @@ class PiCameraManager(CameraBackend):
         self._reconnect_failures = 0
         self._next_reconnect_after = 0.0
         self._hw_output = _SharedMjpegOutput(self._on_encoded_jpeg)
+
+        # SmartFocusEngine state
+        self._locked_lp: float | None = self.manual_lens_position if self.af_mode == "manual" else None
+        self._locked_sharpness: float = 0.0
+        self._locked_wide_sharpness: float = 0.0
+        self._smart_af_ok: bool = self.af_mode == "manual"
+        self._smart_low_texture: bool = False
+        self._smart_roi_fallback: str | None = None
+        self._smart_method: str | None = "manual" if self.af_mode == "manual" else None
+        self._smart_elapsed_ms: int | None = None
+        self._smart_samples: list[list[float]] = []
+        self._last_af_ts: float = 0.0
+
+        # Active Smart AF probe synchronization (protected by self._cond)
+        self._af_probe_active: bool = False
+        self._af_probe_roi: tuple[float, float, float] = (0.5, 0.5, 0.16)
+        self._af_frame_seq: int = 0
+        self._af_latest_sample: tuple[int, float, float, float, float, float, int] | None = None
+        self._af_latest_thumb: np.ndarray | None = None
+
+        # Anti-hunting continuous AF scene monitor state
+        self._mon_last_ts: float = 0.0
+        self._mon_prev_thumb: np.ndarray | None = None
+        self._mon_lock_thumb: np.ndarray | None = None
+        self._mon_saw_big_move: bool = False
+        self._mon_calm_ticks: int = 0
+        self._mon_blur_ticks: int = 0
+        self._mon_last_sharpness: float = 0.0
+        self._continuous_refocus_needed: bool = False
 
     @contextmanager
     def _pause_preview_loop(self) -> Iterator[None]:
@@ -661,6 +737,22 @@ class PiCameraManager(CameraBackend):
     def _use_hw_mjpeg(self) -> bool:
         return self.rotate in (0, 180)
 
+    def _active_lens_position(self) -> float:
+        if self.af_mode == "manual":
+            return self.manual_lens_position
+        if self._locked_lp is not None:
+            return self._locked_lp
+        return self.manual_lens_position
+
+    def _reset_continuous_monitor(self, lock_thumb: np.ndarray | None = None) -> None:
+        self._mon_saw_big_move = False
+        self._mon_calm_ticks = 0
+        self._mon_blur_ticks = 0
+        self._continuous_refocus_needed = False
+        if lock_thumb is not None:
+            self._mon_lock_thumb = lock_thumb.copy()
+            self._mon_prev_thumb = lock_thumb.copy()
+
     def _on_encoded_jpeg(self, data: bytes) -> None:
         now = time.monotonic()
         with self._cond:
@@ -681,8 +773,98 @@ class PiCameraManager(CameraBackend):
     def _post_meta_callback(self, request: Any) -> None:
         try:
             md = request.get_metadata()
+            now = time.monotonic()
             with self._cond:
                 self._latest_meta = md
+                probe_active = self._af_probe_active
+                probe_roi = self._af_probe_roi
+                has_lores = self._has_lores and self._streaming_active
+                lw, lh = self._lores_size
+                need_mon = (
+                    has_lores
+                    and not probe_active
+                    and self.af_mode == "continuous"
+                    and self._locked_lp is not None
+                    and not self._continuous_refocus_needed
+                    and (now - self._mon_last_ts) >= 0.25
+                )
+                if need_mon:
+                    self._mon_last_ts = now
+
+            if has_lores and (probe_active or need_mon):
+                try:
+                    from picamera2 import MappedArray  # type: ignore
+
+                    with MappedArray(request, "lores") as m:
+                        arr = m.array
+                        y_h = min(lh, arr.shape[0])
+                        y_w = min(lw, arr.shape[1])
+                        y_plane = arr[:y_h, :y_w]
+
+                        if probe_active:
+                            fx, fy, box_r = probe_roi
+                            s_t, s_m, s_w, ed = score_y_plane_multiscale(y_plane, fx, fy, box_r)
+                            thumb = cv2.resize(y_plane, (160, 90), interpolation=cv2.INTER_AREA)
+                            lp = float(md.get("LensPosition", 0.0) or 0.0)
+                            fom = int(md.get("FocusFoM", 0) or 0)
+                            with self._cond:
+                                self._af_frame_seq += 1
+                                self._af_latest_sample = (self._af_frame_seq, lp, s_t, s_m, s_w, ed, fom)
+                                self._af_latest_thumb = thumb
+                                self._cond.notify_all()
+                        elif need_mon:
+                            nx, ny = self.af_window_norm if self.af_window_norm else (0.5, 0.5)
+                            fx, fy = display_point_to_frame_xy(nx, ny, self.rotate, hw_flipped_180=self._hw_encoding)
+                            s_t, s_m, s_w, ed = score_y_plane_multiscale(y_plane, fx, fy, self._focus_box_ratio)
+                            thumb = cv2.resize(y_plane, (160, 90), interpolation=cv2.INTER_AREA)
+                            is_pt = self.af_window_norm is not None
+                            cur_target = s_t if (is_pt and self._smart_roi_fallback == "exact") else (
+                                s_m if (is_pt and self._smart_roi_fallback == "expanded_36pct") else s_w
+                            )
+                            with self._cond:
+                                self._mon_last_sharpness = cur_target
+                                if self._mon_lock_thumb is None:
+                                    self._mon_lock_thumb = thumb
+                                    self._mon_prev_thumb = thumb
+                                else:
+                                    f_diff = _thumb_diff(thumb, self._mon_prev_thumb)
+                                    r_diff = _thumb_diff(thumb, self._mon_lock_thumb)
+                                    roi_f_diff = _roi_thumb_diff(
+                                        thumb, self._mon_prev_thumb, fx, fy, self._focus_box_ratio
+                                    )
+                                    roi_r_diff = _roi_thumb_diff(
+                                        thumb, self._mon_lock_thumb, fx, fy, self._focus_box_ratio
+                                    )
+                                    self._mon_prev_thumb = thumb
+
+                                    if f_diff > 0.085:
+                                        self._mon_saw_big_move = True
+                                        self._mon_calm_ticks = 0
+                                        self._mon_blur_ticks = 0
+                                    elif f_diff < 0.020:
+                                        self._mon_calm_ticks += 1
+                                    else:
+                                        self._mon_calm_ticks = 0
+
+                                    # Sustained calm defocus on a changed subject (ignores moving video/scrolling)
+                                    if (
+                                        self._locked_sharpness > 25.0
+                                        and roi_f_diff < 0.020
+                                        and roi_r_diff > 0.14
+                                        and cur_target < self._locked_sharpness * 0.52
+                                        and (s_w < self._locked_wide_sharpness * 0.80 or ed > 0.015)
+                                    ):
+                                        self._mon_blur_ticks += 1
+                                    else:
+                                        self._mon_blur_ticks = 0
+
+                                    if (now - self._last_af_ts) >= 2.5:
+                                        pan_settled = self._mon_saw_big_move and self._mon_calm_ticks >= 2 and r_diff > 0.12
+                                        static_defocus = self._mon_blur_ticks >= 3
+                                        if pan_settled or static_defocus:
+                                            self._continuous_refocus_needed = True
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -716,7 +898,7 @@ class PiCameraManager(CameraBackend):
         ctrls = _libcamera_af_controls(
             self.af_mode,
             self.af_range,
-            self.manual_lens_position,
+            self._active_lens_position(),
             self._frame_duration_us(),
             af_window=self._current_af_window(),
         )
@@ -740,7 +922,20 @@ class PiCameraManager(CameraBackend):
         self._picam2 = picam2
         self._streaming_active = False
         self._hw_encoding = False
+        self._has_lores = False
         self._encoder_mode = "idle"
+
+    def _sync_actual_lores_size(self, fallback: tuple[int, int]) -> None:
+        try:
+            cfg = self._picam2.camera_configuration() or {}
+            lores_cfg = cfg.get("lores")
+            if isinstance(lores_cfg, dict) and lores_cfg.get("size"):
+                sz = lores_cfg["size"]
+                self._lores_size = (int(sz[0]), int(sz[1]))
+                return
+        except Exception:
+            pass
+        self._lores_size = fallback
 
     def _start_stream_hw(self) -> None:
         if self._picam2 is None:
@@ -752,6 +947,8 @@ class PiCameraManager(CameraBackend):
             self._fps_t0 = time.monotonic()
             self._fps_n = 0
 
+        lores_req = _lores_size_for_main(self.preview_size)
+
         if self._use_hw_mjpeg():
             try:
                 from picamera2.encoders import MJPEGEncoder  # type: ignore
@@ -759,13 +956,16 @@ class PiCameraManager(CameraBackend):
 
                 vcfg = self._picam2.create_video_configuration(
                     main={"size": self.preview_size, "format": "YUV420"},
+                    lores={"size": lores_req, "format": "YUV420"},
+                    sensor={"output_size": FULL_FOV_SENSOR_SIZE},
                     transform=_hw_transform(self.rotate),
-                    buffer_count=4,
+                    buffer_count=3,
+                    encode="main",
                     controls={"FrameDurationLimits": (self._frame_duration_us(), self._frame_duration_us())},
                 )
                 self._picam2.configure(vcfg)
+                self._sync_actual_lores_size(lores_req)
                 enc = MJPEGEncoder()
-                # Inform bitrate scaler of target fps (capped reasonably to protect Wi-Fi bandwidth)
                 enc.framerate = min(self.preview_fps, 60)
                 self._picam2.start_recording(
                     enc,
@@ -775,6 +975,7 @@ class PiCameraManager(CameraBackend):
                 self._encoder = enc
                 self._streaming_active = True
                 self._hw_encoding = True
+                self._has_lores = True
                 self._encoder_mode = "hw_v4l2_mjpeg"
                 self._last_frame_ts = time.monotonic()
                 self._apply_live_controls()
@@ -784,15 +985,18 @@ class PiCameraManager(CameraBackend):
                 self._stop_stream_hw()
 
         # Software single-encode fallback (used for 90°/270° rotation or if V4L2 encoder unavailable)
-        # Note: _hw_transform(self.rotate) already handles 180° in ISP; only 90°/270° need SW rotate.
         pcfg = self._picam2.create_preview_configuration(
             main={"size": self.preview_size, "format": "RGB888"},
+            lores={"size": lores_req, "format": "YUV420"},
+            sensor={"output_size": FULL_FOV_SENSOR_SIZE},
             transform=_hw_transform(self.rotate),
         )
         self._picam2.configure(pcfg)
+        self._sync_actual_lores_size(lores_req)
         self._picam2.start()
         self._streaming_active = True
         self._hw_encoding = False
+        self._has_lores = True
         self._encoder_mode = "sw_shared_mjpeg"
         self._last_frame_ts = time.monotonic()
         self._apply_live_controls()
@@ -800,6 +1004,9 @@ class PiCameraManager(CameraBackend):
     def _stop_stream_hw(self) -> None:
         if self._picam2 is None:
             return
+        with self._cond:
+            self._has_lores = False
+            self._streaming_active = False
         if self._hw_encoding:
             try:
                 self._picam2.stop_recording()
@@ -807,12 +1014,11 @@ class PiCameraManager(CameraBackend):
                 pass
             self._hw_encoding = False
             self._encoder = None
-        elif self._streaming_active:
+        else:
             try:
                 self._picam2.stop()
             except Exception:
                 pass
-        self._streaming_active = False
         self._encoder_mode = "idle"
 
     def set_config(
@@ -838,6 +1044,17 @@ class PiCameraManager(CameraBackend):
             af_range=af_range,
             lens_position=lens_position,
         )
+        if self.af_mode == "manual" and lens_position is not None:
+            self._locked_lp = self.manual_lens_position
+            self._smart_af_ok = True
+            self._smart_low_texture = False
+            self._smart_method = "manual"
+            self._reset_continuous_monitor()
+        elif af_mode == "continuous" and self._locked_lp is None:
+            self._continuous_refocus_needed = True
+        elif af_mode in ("auto", "manual"):
+            self._reset_continuous_monitor()
+
         needs_restart = changed["preview_size"] or changed["rotate"] or (
             changed["quality_bucket"] and self._hw_encoding
         )
@@ -911,6 +1128,7 @@ class PiCameraManager(CameraBackend):
 
             # Never sleep while holding _hw_lock so capture/AF/shutdown acquire it promptly
             sleep_after = 0.0
+            run_bg_af = False
             with self._hw_lock:
                 if self._stop_event.is_set() or self._is_preview_paused():
                     continue
@@ -923,16 +1141,19 @@ class PiCameraManager(CameraBackend):
                         self._maybe_reconnect_hw(reason)
                         sleep_after = 0.4
                 elif self._hw_encoding:
-                    # Hardware encoder pushes JPEG frames asynchronously; watchdog checks freshness
                     stale = time.monotonic() - self._last_frame_ts
                     if stale > self.settings.watchdog_timeout_s:
                         reason = f"No HW MJPEG frame for {stale:.1f}s (check camera ribbon)"
                         self._watchdog_alert = reason
                         self._maybe_reconnect_hw(reason)
-                    sleep_after = 0.15
+                    elif (
+                        self.af_mode == "continuous"
+                        and (self._locked_lp is None or self._continuous_refocus_needed)
+                        and self._frame_seq >= 2
+                    ):
+                        run_bg_af = True
+                    sleep_after = 0.0 if run_bg_af else 0.12
                 else:
-                    # Single-producer software shared encoding fallback (90°/270° or V4L2 fallback)
-                    # Note: 180° is already applied via ISP _hw_transform; avoid double-flipping!
                     try:
                         req = self._picam2.capture_request()
                         try:
@@ -945,11 +1166,33 @@ class PiCameraManager(CameraBackend):
                         with self._cond:
                             self._latest_meta = md
                         self._on_encoded_jpeg(jpg)
+                        if (
+                            self.af_mode == "continuous"
+                            and (self._locked_lp is None or self._continuous_refocus_needed)
+                            and self._frame_seq >= 2
+                        ):
+                            run_bg_af = True
                     except Exception as exc:
                         reason = f"CSI capture error: {type(exc).__name__}: {exc}"
                         self._watchdog_alert = reason
                         self._maybe_reconnect_hw(reason)
                         sleep_after = 0.3
+
+            if run_bg_af and not self._stop_event.is_set() and not self._is_preview_paused():
+                try:
+                    pt = self.af_window_norm
+                    self._run_smart_focus_locked(
+                        x=pt[0] if pt else None,
+                        y=pt[1] if pt else None,
+                        box_ratio=self._focus_box_ratio,
+                        af_range=self.af_range,
+                        force_full_scan=(self._locked_lp is None),
+                        persist=False,
+                    )
+                except Exception:
+                    with self._cond:
+                        self._continuous_refocus_needed = False
+                        self._last_af_ts = time.monotonic()
 
             if sleep_after > 0.0:
                 self._stop_event.wait(timeout=sleep_after)
@@ -989,6 +1232,375 @@ class PiCameraManager(CameraBackend):
             img = draw_debug_overlay(img, self.get_calibration(), show_grid=self.grid)
         return encode_jpeg(img, quality=quality)
 
+    def _sample_at_lp_locked(
+        self,
+        target_lp: float,
+        settle: bool,
+        fx: float,
+        fy: float,
+        box_ratio: float,
+        first_read: bool = False,
+    ) -> FocusSample:
+        """Drive VCM to target_lp and read synchronized zero-copy lores ROI sharpness."""
+        from libcamera import controls  # type: ignore
+
+        target_lp = round(max(0.0, min(10.0, float(target_lp))), 3)
+
+        with self._cond:
+            cur_sample = self._af_latest_sample
+            start_seq = self._af_frame_seq
+            cur_lp = cur_sample[1] if cur_sample is not None else float(self._latest_meta.get("LensPosition", -1.0) or -1.0)
+            fps_est = self._fps if self._fps > 5.0 else float(self.preview_fps)
+
+        # If starting already at target_lp, just wait for 1 fresh lores measurement (0 VCM motion)
+        if first_read and cur_lp >= 0.0 and abs(cur_lp - target_lp) <= 0.08:
+            with self._cond:
+                self._cond.wait_for(
+                    lambda: (self._af_latest_sample is not None and self._af_frame_seq > start_seq)
+                    or self._stop_event.is_set(),
+                    timeout=0.35,
+                )
+                samp = self._af_latest_sample
+            if samp is not None:
+                return FocusSample(
+                    lp=round(samp[1], 3),
+                    tight=samp[2],
+                    mid=samp[3],
+                    wide=samp[4],
+                    edge_density=samp[5],
+                    fom=samp[6],
+                    settled=True,
+                )
+
+        # Issue fast manual VCM move
+        self._picam2.set_controls(
+            {
+                "AfMode": controls.AfModeEnum.Manual,
+                "AfSpeed": controls.AfSpeedEnum.Fast,
+                "LensPosition": target_lp,
+            }
+        )
+
+        # Extra frames after metadata LensPosition arrives so DW9807 VCM finishes mechanical damping.
+        # Measured on IMX708: metadata LensPosition leads optical image by 1 frame at 30fps, 2 at 56fps.
+        lag_frames = 2 if fps_est > 38.0 else 1
+        extra_frames = lag_frames
+
+        delta = abs(target_lp - cur_lp) if cur_lp >= 0.0 else 5.0
+        timeout_s = 0.70 if delta > 3.0 else 0.45
+        deadline = time.monotonic() + timeout_s
+        reached_seq: int | None = None
+        last_seen_seq = start_seq
+
+        while time.monotonic() < deadline and not self._stop_event.is_set():
+            rem = max(0.01, deadline - time.monotonic())
+            with self._cond:
+                self._cond.wait_for(
+                    lambda: self._af_frame_seq > last_seen_seq or self._stop_event.is_set(),
+                    timeout=rem,
+                )
+                samp = self._af_latest_sample
+                if samp is None or samp[0] <= last_seen_seq:
+                    continue
+                last_seen_seq = samp[0]
+            if reached_seq is None:
+                if abs(samp[1] - target_lp) <= 0.11:
+                    reached_seq = samp[0]
+                    if extra_frames == 0:
+                        return FocusSample(
+                            lp=round(samp[1], 3),
+                            tight=samp[2],
+                            mid=samp[3],
+                            wide=samp[4],
+                            edge_density=samp[5],
+                            fom=samp[6],
+                            settled=True,
+                        )
+            elif (samp[0] - reached_seq) >= extra_frames:
+                return FocusSample(
+                    lp=round(samp[1], 3),
+                    tight=samp[2],
+                    mid=samp[3],
+                    wide=samp[4],
+                    edge_density=samp[5],
+                    fom=samp[6],
+                    settled=True,
+                )
+
+        # Timeout fallback: return latest sample if available, else score decoded JPEG
+        with self._cond:
+            samp = self._af_latest_sample
+            jpg = self._latest_jpeg
+            md = dict(self._latest_meta)
+        if samp is not None:
+            return FocusSample(
+                lp=round(samp[1], 3),
+                tight=samp[2],
+                mid=samp[3],
+                wide=samp[4],
+                edge_density=samp[5],
+                fom=samp[6],
+                settled=settle,
+            )
+        if jpg is not None:
+            gray = cv2.imdecode(np.frombuffer(jpg, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+            if gray is not None:
+                s_t, s_m, s_w, ed = score_y_plane_multiscale(gray, fx, fy, box_ratio)
+                return FocusSample(
+                    lp=round(float(md.get("LensPosition", target_lp) or target_lp), 3),
+                    tight=s_t,
+                    mid=s_m,
+                    wide=s_w,
+                    edge_density=ed,
+                    fom=int(md.get("FocusFoM", 0) or 0),
+                    settled=settle,
+                )
+        return FocusSample(lp=target_lp, tight=0.0, mid=0.0, wide=0.0, edge_density=0.0, fom=0, settled=settle)
+
+    def _sweep_lps_locked(
+        self,
+        targets: list[float],
+        early_stop_cb: Any,
+        fx: float,
+        fy: float,
+        box_ratio: float,
+    ) -> list[FocusSample]:
+        """Pipeline a sequence of VCM LensPositions without paying per-step queue flush latency."""
+        from libcamera import controls  # type: ignore
+
+        if not targets:
+            return []
+        if not self._has_lores:
+            out_fb: list[FocusSample] = []
+            for t in targets:
+                out_fb.append(self._sample_at_lp_locked(t, True, fx, fy, box_ratio))
+                if early_stop_cb is not None and early_stop_cb(out_fb):
+                    break
+            return out_fb
+
+        with self._cond:
+            cur_sample = self._af_latest_sample
+            cur_seq = self._af_frame_seq
+            cur_lp = cur_sample[1] if cur_sample is not None else float(self._latest_meta.get("LensPosition", 2.5) or 2.5)
+            fps_est = self._fps if self._fps > 5.0 else float(self.preview_fps)
+
+        lag_frames = 2 if fps_est > 38.0 else 1
+        pace_frames = 3 if fps_est > 38.0 else 2
+
+        pending: list[dict[str, Any]] = []
+        collected: list[FocusSample] = []
+        match_idx = 0
+        next_send_idx = 0
+        last_sent_lp = cur_lp
+
+        def _issue_target(t_lp: float, seq_now: int) -> int:
+            clamped = round(max(0.0, min(10.0, float(t_lp))), 3)
+            self._picam2.set_controls(
+                {
+                    "AfMode": controls.AfModeEnum.Manual,
+                    "AfSpeed": controls.AfSpeedEnum.Fast,
+                    "LensPosition": clamped,
+                }
+            )
+            pending.append({"target": clamped, "sent_seq": seq_now, "matched_seq": None})
+            slew_frames = int(math.ceil(abs(clamped - last_sent_lp) / 1.75))
+            return seq_now + max(pace_frames, slew_frames + lag_frames)
+
+        # Immediately issue the first target to start filling the pipeline
+        next_send_seq = _issue_target(targets[0], cur_seq)
+        last_sent_lp = targets[0]
+        next_send_idx = 1
+
+        max_wall_s = min(2.2, 0.50 + 0.14 * len(targets))
+        deadline = time.monotonic() + max_wall_s
+        last_seen_seq = cur_seq
+        early_stopped = False
+
+        while (
+            time.monotonic() < deadline
+            and not self._stop_event.is_set()
+            and (match_idx < len(targets) if not early_stopped else False)
+        ):
+            rem = max(0.01, deadline - time.monotonic())
+            with self._cond:
+                self._cond.wait_for(
+                    lambda: self._af_frame_seq > last_seen_seq or self._stop_event.is_set(),
+                    timeout=rem,
+                )
+                samp = self._af_latest_sample
+                if samp is None or samp[0] <= last_seen_seq:
+                    continue
+                last_seen_seq = samp[0]
+
+            s_seq, s_lp, s_t, s_m, s_w, s_ed, s_fom = samp
+
+            # 1. Check pending targets for lag-compensated arrival
+            while match_idx < len(pending):
+                item = pending[match_idx]
+                if item["matched_seq"] is None:
+                    if s_seq > item["sent_seq"] and abs(s_lp - item["target"]) <= 0.11:
+                        item["matched_seq"] = s_seq
+                    elif (
+                        match_idx + 1 < len(pending)
+                        and s_seq > pending[match_idx + 1]["sent_seq"]
+                        and abs(s_lp - pending[match_idx + 1]["target"]) <= 0.11
+                    ):
+                        # Next target already arrived; skip overtaken item to prevent stall
+                        match_idx += 1
+                        continue
+                    else:
+                        break
+                if (s_seq - item["matched_seq"]) >= lag_frames:
+                    collected.append(
+                        FocusSample(
+                            lp=round(item["target"], 3),
+                            tight=s_t,
+                            mid=s_m,
+                            wide=s_w,
+                            edge_density=s_ed,
+                            fom=s_fom,
+                            settled=True,
+                        )
+                    )
+                    match_idx += 1
+                    if early_stop_cb is not None and early_stop_cb(collected):
+                        early_stopped = True
+                        break
+                    # Check if the very next pending target already arrived on this same frame
+                    continue
+                break
+
+            if early_stopped:
+                break
+
+            # 2. Pipeline the next target on schedule
+            if next_send_idx < len(targets) and s_seq >= next_send_seq:
+                t_lp = targets[next_send_idx]
+                next_send_seq = _issue_target(t_lp, s_seq)
+                last_sent_lp = t_lp
+                next_send_idx += 1
+
+        return collected
+
+    def _run_smart_focus_locked(
+        self,
+        *,
+        x: float | None = None,
+        y: float | None = None,
+        box_ratio: float | None = None,
+        af_range: str | None = None,
+        force_full_scan: bool = False,
+        persist: bool = False,
+    ) -> dict[str, Any]:
+        """Run SmartFocusEngine on live zero-copy lores stream under _pause_preview_loop + _hw_lock."""
+        t0 = time.monotonic()
+        with self._cond:
+            self._last_demand_ts = t0
+
+        rng = af_range if (af_range in RANGE_BOUNDS) else self.af_range
+        box_r = round(max(0.08, min(0.80, float(box_ratio))), 3) if box_ratio is not None else self._focus_box_ratio
+        self._focus_box_ratio = box_r
+
+        is_point_af = x is not None and y is not None
+        if is_point_af:
+            nx = round(max(0.0, min(1.0, float(x))), 4)
+            ny = round(max(0.0, min(1.0, float(y))), 4)
+            self.af_window_norm = [nx, ny]
+        else:
+            nx, ny = 0.5, 0.5
+            self.af_window_norm = None
+
+        with self._pause_preview_loop():
+            with self._hw_lock:
+                if self._picam2 is None:
+                    self._init_picam2()
+                if not self._streaming_active:
+                    self._start_stream_hw()
+                    with self._cond:
+                        self._cond.wait_for(
+                            lambda: (self._latest_jpeg is not None or self._frame_seq > 0)
+                            or self._stop_event.is_set(),
+                            timeout=1.5,
+                        )
+
+                fx, fy = display_point_to_frame_xy(nx, ny, self.rotate, hw_flipped_180=self._hw_encoding)
+                cur_lp = self._locked_lp
+                if cur_lp is None:
+                    with self._cond:
+                        md_lp = float(self._latest_meta.get("LensPosition", 0.0) or 0.0)
+                    cur_lp = md_lp if md_lp > 0.05 else None
+
+                sample_idx = 0
+
+                def _sample_cb(lp_req: float, settle: bool) -> FocusSample:
+                    nonlocal sample_idx
+                    is_first = sample_idx == 0
+                    sample_idx += 1
+                    return self._sample_at_lp_locked(lp_req, settle, fx, fy, box_r, first_read=is_first)
+
+                def _sweep_cb(targets: list[float], early_stop_cb: Any) -> list[FocusSample]:
+                    return self._sweep_lps_locked(targets, early_stop_cb, fx, fy, box_r)
+
+                with self._cond:
+                    self._af_probe_roi = (fx, fy, box_r)
+                    self._af_latest_sample = None
+                    self._af_probe_active = True
+
+                try:
+                    result: SmartFocusResult = run_smart_focus(
+                        _sample_cb,
+                        af_range=rng,
+                        current_lp=cur_lp,
+                        is_point_af=is_point_af,
+                        force_full_scan=force_full_scan,
+                        sweep_fn=_sweep_cb,
+                    )
+                    with self._cond:
+                        final_sample = self._af_latest_sample
+                        final_thumb = self._af_latest_thumb
+                finally:
+                    with self._cond:
+                        self._af_probe_active = False
+
+                self._locked_lp = result.lens_position
+                self._locked_sharpness = result.sharpness
+                self._locked_wide_sharpness = final_sample[4] if final_sample is not None else result.sharpness
+                self._smart_af_ok = result.ok
+                self._smart_low_texture = result.low_texture
+                self._smart_roi_fallback = result.roi_fallback
+                self._smart_method = result.method
+                self._smart_samples = result.samples
+                self._smart_elapsed_ms = int((time.monotonic() - t0) * 1000)
+                self._last_af_ts = time.monotonic()
+                if self.af_mode == "manual":
+                    self.manual_lens_position = result.lens_position
+                self._reset_continuous_monitor(lock_thumb=final_thumb)
+                self._apply_live_controls()
+                if persist:
+                    self.manual_lens_position = result.lens_position
+                    self._persist_camera_config()
+
+        st = self.get_status()
+        st["ok"] = result.ok
+        st["af_cycle_ok"] = result.ok
+        st["af_elapsed_ms"] = self._smart_elapsed_ms
+        st["sharpness"] = result.sharpness
+        st["low_texture"] = result.low_texture
+        st["roi_fallback"] = result.roi_fallback
+        st["method"] = result.method
+        st["samples"] = result.samples
+        return st
+
+    def _current_lores_sharpness_drop(self) -> bool:
+        """Return True if SmartFocus has never locked, refocus is pending, or live sharpness dropped."""
+        if self._locked_lp is None or self._continuous_refocus_needed:
+            return True
+        if (time.monotonic() - self._last_af_ts) < 2.0:
+            return False
+        if self._locked_sharpness > 25.0 and self._mon_last_sharpness > 0.0:
+            return self._mon_last_sharpness < self._locked_sharpness * 0.72
+        return False
+
     def capture_raw(self, highres: bool = True, autofocus: bool = True) -> tuple[np.ndarray, dict[str, Any]]:
         from libcamera import controls  # type: ignore
 
@@ -1004,7 +1616,19 @@ class PiCameraManager(CameraBackend):
                 arr = np.frombuffer(jpg, dtype=np.uint8)
                 bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
                 if bgr is not None:
-                    return bgr, _format_meta(md)
+                    return bgr, self._decorate_meta(_format_meta(md))
+
+        # Run SmartFocusEngine before capture only when requested and needed (never re-hunts locked scene!)
+        if autofocus and self.af_mode != "manual" and self._current_lores_sharpness_drop():
+            pt = self.af_window_norm
+            self._run_smart_focus_locked(
+                x=pt[0] if pt else None,
+                y=pt[1] if pt else None,
+                box_ratio=self._focus_box_ratio,
+                af_range=self.af_range,
+                force_full_scan=(self._locked_lp is None),
+                persist=False,
+            )
 
         with self._pause_preview_loop():
             try:
@@ -1013,46 +1637,22 @@ class PiCameraManager(CameraBackend):
                         self._init_picam2()
 
                     was_streaming = self._streaming_active
-                    range_map = {
-                        "normal": controls.AfRangeEnum.Normal,
-                        "macro": controls.AfRangeEnum.Macro,
-                        "full": controls.AfRangeEnum.Full,
-                    }
-                    use_manual_af = self.af_mode == "manual"
 
                     if not highres:
                         if not was_streaming:
                             self._start_stream_hw()
                             if self._hw_encoding:
-                                # Safe under _hw_lock: _on_encoded_jpeg only acquires _cond
                                 with self._cond:
                                     self._cond.wait_for(lambda: self._latest_jpeg is not None, timeout=1.5)
                             else:
                                 time.sleep(0.25)
-                        if autofocus and not use_manual_af:
-                            self._picam2.set_controls(
-                                {
-                                    "AfMode": controls.AfModeEnum.Auto,
-                                    "AfRange": range_map[self.af_range],
-                                }
-                            )
-                            self._picam2.autofocus_cycle()
-                            self._apply_live_controls()
-                            # Snapshot frame_seq AFTER AF completes so we wait for a genuinely post-AF frame
-                            if self._hw_encoding:
-                                with self._cond:
-                                    post_af_seq = self._frame_seq
-                                    self._cond.wait_for(lambda: self._frame_seq > post_af_seq, timeout=1.0)
-                            else:
-                                time.sleep(0.12)
                         with self._cond:
                             jpg = self._latest_jpeg
                             md = dict(self._latest_meta)
                         if jpg is not None:
                             bgr = cv2.imdecode(np.frombuffer(jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
                             if bgr is not None:
-                                return bgr, _format_meta(md)
-                        # Fallback direct capture
+                                return bgr, self._decorate_meta(_format_meta(md))
                         req = self._picam2.capture_request()
                         try:
                             arr = req.make_array("main")
@@ -1066,37 +1666,11 @@ class PiCameraManager(CameraBackend):
                         )
                         return (
                             apply_rotation(bgr, self.rotate) if self.rotate in (90, 270) else bgr,
-                            _format_meta(md),
+                            self._decorate_meta(_format_meta(md)),
                         )
 
-                    # High-res 12MP/3MP capture: focus in preview stream, lock LensPosition, switch to still config
-                    if not was_streaming:
-                        self._start_stream_hw()
-                        time.sleep(0.35)
-
-                    if use_manual_af:
-                        lp = float(self.manual_lens_position)
-                    else:
-                        md_af = self._picam2.capture_metadata()
-                        af_state = int(md_af.get("AfState", -1))
-                        lp = float(md_af.get("LensPosition", 0.0) or 0.0)
-                        # Reuse locked focus from live continuous AF; only run full cycle when requested & unlocked or invalid
-                        if (autofocus and af_state != 2) or lp <= 0.05:
-                            af_ctrls: dict[str, Any] = {
-                                "AfMode": controls.AfModeEnum.Auto,
-                                "AfRange": range_map[self.af_range],
-                                "AfSpeed": controls.AfSpeedEnum.Fast,
-                            }
-                            win = self._current_af_window()
-                            if win is not None:
-                                af_ctrls["AfMetering"] = controls.AfMeteringEnum.Windows
-                                af_ctrls["AfWindows"] = [win]
-                            self._picam2.set_controls(af_ctrls)
-                            self._picam2.autofocus_cycle()
-                            md_af = self._picam2.capture_metadata()
-                            lp = float(md_af.get("LensPosition", 0.0) or 0.0)
-
-                    # Stop HW encoder cleanly before switching camera mode to full-res still
+                    # High-res 12MP/3MP capture: reuse exact SmartFocus-locked LensPosition (zero rescan!)
+                    lp = self._active_lens_position()
                     self._stop_stream_hw()
 
                     still_cfg = self._picam2.create_still_configuration(
@@ -1109,13 +1683,13 @@ class PiCameraManager(CameraBackend):
                         self._picam2.set_controls(
                             {
                                 "AfMode": controls.AfModeEnum.Manual,
-                                "LensPosition": lp,
+                                "AfSpeed": controls.AfSpeedEnum.Fast,
+                                "LensPosition": float(lp),
                             }
                         )
-                        time.sleep(0.10)
+                        time.sleep(0.08)
                         req = self._picam2.capture_request()
                         try:
-                            # make_array("main") returns an independent owned numpy array (no second 35.8MB copy)
                             bgr = req.make_array("main")
                             md_still = req.get_metadata()
                         finally:
@@ -1131,8 +1705,8 @@ class PiCameraManager(CameraBackend):
                         self._last_frame_ts = time.monotonic()
                         self._last_demand_ts = time.monotonic()
 
-                    # Background _loop() restarts preview stream asynchronously after HTTP response returns
-                    return bgr, _format_meta(md_still)
+                    # Background _loop() restarts full-FOV preview stream holding exact locked lp
+                    return bgr, self._decorate_meta(_format_meta(md_still))
             except Exception as exc:
                 self._watchdog_alert = f"Still capture failed: {type(exc).__name__}: {exc}"
                 try:
@@ -1143,54 +1717,97 @@ class PiCameraManager(CameraBackend):
                 raise
 
     def trigger_af(self, x: float | None = None, y: float | None = None) -> dict[str, Any]:
-        from libcamera import controls  # type: ignore
+        """Tap-to-Focus or Full-Frame AF via SmartFocusEngine while preserving current UI af_mode."""
+        return self._run_smart_focus_locked(
+            x=x,
+            y=y,
+            box_ratio=self._focus_box_ratio,
+            af_range=self.af_range,
+            force_full_scan=False,
+            persist=False,
+        )
 
-        t0 = time.monotonic()
-        with self._cond:
-            self._last_demand_ts = time.monotonic()
-        with self._hw_lock:
-            if not self._streaming_active:
-                self._start_stream_hw()
-                time.sleep(0.25)
-            range_map = {
-                "normal": controls.AfRangeEnum.Normal,
-                "macro": controls.AfRangeEnum.Macro,
-                "full": controls.AfRangeEnum.Full,
-            }
-            af_ctrls: dict[str, Any] = {
-                "AfMode": controls.AfModeEnum.Auto,
-                "AfRange": range_map[self.af_range],
-                "AfSpeed": controls.AfSpeedEnum.Fast,
-            }
-            if x is not None and y is not None:
-                self.af_window_norm = [
-                    round(max(0.0, min(1.0, float(x))), 4),
-                    round(max(0.0, min(1.0, float(y))), 4),
-                ]
-                win = self._current_af_window()
-                if win is not None:
-                    af_ctrls["AfMetering"] = controls.AfMeteringEnum.Windows
-                    af_ctrls["AfWindows"] = [win]
-            else:
-                self.af_window_norm = None
-                af_ctrls["AfMetering"] = controls.AfMeteringEnum.Auto
+    def smart_focus(
+        self,
+        action: str = "auto",
+        x: float | None = None,
+        y: float | None = None,
+        box_ratio: float | None = None,
+        af_range: str | None = None,
+        lens_position: float | None = None,
+        persist: bool = False,
+    ) -> dict[str, Any]:
+        if action not in FOCUS_ACTIONS:
+            raise ValueError(f"action must be one of {FOCUS_ACTIONS}")
+        if af_range is not None and af_range not in AF_RANGES:
+            raise ValueError(f"af_range must be one of {AF_RANGES}")
 
-            self._picam2.set_controls(af_ctrls)
-            # Let AfWindows/AfMetering/AfSpeed latch for 1 frame before starting AF cycle
-            time.sleep(0.05)
-            ok = self._picam2.autofocus_cycle()
-            md = self._picam2.capture_metadata()
-            lp = float(md.get("LensPosition", self.manual_lens_position) or self.manual_lens_position)
-            if self.af_mode == "manual":
-                self.manual_lens_position = round(max(0.0, min(10.0, lp)), 3)
-            self._apply_live_controls()
-            with self._cond:
-                self._latest_meta = md
-                self._last_frame_ts = time.monotonic()
-        st = self.get_status()
-        st["af_cycle_ok"] = bool(ok)
-        st["af_elapsed_ms"] = int((time.monotonic() - t0) * 1000)
-        return st
+        if action == "status":
+            st = self.get_status()
+            st["ok"] = True
+            st["method"] = "status"
+            return st
+
+        if action == "manual":
+            if lens_position is None:
+                raise ValueError("lens_position is required when action='manual'")
+            lp = round(max(0.0, min(10.0, float(lens_position))), 3)
+            self.af_mode = "manual"
+            if af_range is not None:
+                self.af_range = af_range
+            self.manual_lens_position = lp
+            self._locked_lp = lp
+            self._smart_af_ok = True
+            self._smart_low_texture = False
+            self._smart_method = "manual"
+            self._smart_roi_fallback = None
+            self._smart_elapsed_ms = 0
+            self._smart_samples = []
+            self._last_af_ts = time.monotonic()
+            self._reset_continuous_monitor()
+            with self._hw_lock:
+                if self._picam2 is not None and self._streaming_active:
+                    self._apply_live_controls()
+            if persist:
+                self._persist_camera_config()
+            st = self.get_status()
+            st["ok"] = True
+            st["af_cycle_ok"] = True
+            st["af_elapsed_ms"] = 0
+            st["method"] = "manual"
+            st["samples"] = []
+            return st
+
+        # action in ("auto", "continuous")
+        self.af_mode = action
+        if af_range is not None:
+            self.af_range = af_range
+        return self._run_smart_focus_locked(
+            x=x,
+            y=y,
+            box_ratio=box_ratio,
+            af_range=self.af_range,
+            force_full_scan=False,
+            persist=persist,
+        )
+
+    def _effective_af_state(self) -> int:
+        if self._af_probe_active:
+            return 1
+        if self._smart_low_texture:
+            return 3
+        if self._locked_lp is not None and self._smart_af_ok:
+            return 2
+        return 0
+
+    def _decorate_meta(self, fmt: dict[str, Any]) -> dict[str, Any]:
+        fmt = dict(fmt)
+        fmt["af_state"] = self._effective_af_state()
+        if fmt["lens_position"] <= 0.05 and self._locked_lp is not None:
+            fmt["lens_position"] = round(self._locked_lp, 3)
+            fmt["dist_cm"] = round(100.0 / self._locked_lp, 1) if self._locked_lp > 0.05 else None
+        fmt["sharpness"] = round(self._locked_sharpness, 1)
+        return fmt
 
     def get_status(self) -> dict[str, Any]:
         with self._cond:
@@ -1202,13 +1819,14 @@ class PiCameraManager(CameraBackend):
             last_ts = self._last_frame_ts
             alert = self._watchdog_alert
             enc_mode = self._encoder_mode
+            lores_sz = list(self._lores_size)
 
         stale_s = round(time.monotonic() - last_ts, 2) if (active and last_ts > 0) else None
         if stale_s is not None and stale_s > self.settings.watchdog_timeout_s and alert is None:
             alert = f"No CSI frame for {stale_s:.1f}s (check camera ribbon)"
 
         calib = self.get_calibration()
-        fmt = _format_meta(md)
+        fmt = self._decorate_meta(_format_meta(md))
         return {
             "online": alert is None,
             "streaming_active": active,
@@ -1224,11 +1842,17 @@ class PiCameraManager(CameraBackend):
             "preview_quality": self.preview_quality,
             "frame_seq": seq,
             "preview_size": list(self.preview_size),
+            "lores_size": lores_sz,
             "still_size": list(self.still_size),
+            "af_engine": "smart_roi",
             "af_mode": self.af_mode,
             "af_range": self.af_range,
             "manual_lens_position": self.manual_lens_position,
             "af_window_norm": self.af_window_norm,
+            "low_texture": self._smart_low_texture,
+            "roi_fallback": self._smart_roi_fallback,
+            "af_method": self._smart_method,
+            "af_elapsed_ms": self._smart_elapsed_ms,
             "presets": _presets_payload(),
             "watchdog_alert": alert,
             "frame_stale_s": stale_s,
@@ -1248,6 +1872,11 @@ class MockCameraManager(CameraBackend):
         self._clients = 0
         self._stopping = False
         self._base_img = self._make_synthetic_screen()
+        self._locked_lp: float = self.manual_lens_position if self.af_mode == "manual" else 2.7
+        self._last_sharpness: float = 18500.0
+        self._low_texture: bool = False
+        self._roi_fallback: str | None = "exact"
+        self._af_method: str | None = "smart_local_3pt"
 
     def _make_synthetic_screen(self) -> np.ndarray:
         img = np.full((720, 1280, 3), 24, dtype=np.uint8)
@@ -1285,13 +1914,13 @@ class MockCameraManager(CameraBackend):
         if highres:
             img = cv2.resize(img, self.still_size, interpolation=cv2.INTER_CUBIC)
         img = apply_rotation(img, self.rotate)
+        lp = self.manual_lens_position if self.af_mode == "manual" else self._locked_lp
         meta = {
-            "lens_position": self.manual_lens_position if self.af_mode == "manual" else 2.5,
-            "dist_cm": round(100.0 / self.manual_lens_position, 1)
-            if (self.af_mode == "manual" and self.manual_lens_position > 0.05)
-            else 40.0,
+            "lens_position": lp,
+            "dist_cm": round(100.0 / lp, 1) if lp > 0.05 else None,
             "focus_fom": 12345,
-            "af_state": 2,
+            "sharpness": self._last_sharpness,
+            "af_state": 3 if self._low_texture else 2,
             "exposure_us": 15000,
             "gain": 1.1,
             "sensor_temp_c": 34.0,
@@ -1301,15 +1930,76 @@ class MockCameraManager(CameraBackend):
     def trigger_af(self, x: float | None = None, y: float | None = None) -> dict[str, Any]:
         if x is not None and y is not None:
             self.af_window_norm = [round(max(0.0, min(1.0, float(x))), 4), round(max(0.0, min(1.0, float(y))), 4)]
+            self._roi_fallback = "exact"
         else:
             self.af_window_norm = None
+            self._roi_fallback = "full_frame"
+        self._low_texture = False
+        self._af_method = "smart_local_3pt"
         st = self.get_status()
+        st["ok"] = True
         st["af_cycle_ok"] = True
+        st["af_elapsed_ms"] = 180
+        st["method"] = self._af_method
+        st["samples"] = [[2.25, 9200.0], [2.7, 18500.0], [3.15, 9800.0]]
         return st
+
+    def smart_focus(
+        self,
+        action: str = "auto",
+        x: float | None = None,
+        y: float | None = None,
+        box_ratio: float | None = None,
+        af_range: str | None = None,
+        lens_position: float | None = None,
+        persist: bool = False,
+    ) -> dict[str, Any]:
+        if action not in FOCUS_ACTIONS:
+            raise ValueError(f"action must be one of {FOCUS_ACTIONS}")
+        if af_range is not None and af_range not in AF_RANGES:
+            raise ValueError(f"af_range must be one of {AF_RANGES}")
+        if box_ratio is not None:
+            self._focus_box_ratio = round(max(0.08, min(0.80, float(box_ratio))), 3)
+
+        if action == "status":
+            st = self.get_status()
+            st["ok"] = True
+            st["method"] = "status"
+            return st
+
+        if action == "manual":
+            if lens_position is None:
+                raise ValueError("lens_position is required when action='manual'")
+            lp = round(max(0.0, min(10.0, float(lens_position))), 3)
+            self.af_mode = "manual"
+            if af_range is not None:
+                self.af_range = af_range
+            self.manual_lens_position = lp
+            self._locked_lp = lp
+            self._low_texture = False
+            self._roi_fallback = None
+            self._af_method = "manual"
+            if persist:
+                self._persist_camera_config()
+            st = self.get_status()
+            st["ok"] = True
+            st["af_cycle_ok"] = True
+            st["af_elapsed_ms"] = 0
+            st["method"] = "manual"
+            st["samples"] = []
+            return st
+
+        self.af_mode = action
+        if af_range is not None:
+            self.af_range = af_range
+        if persist:
+            self.manual_lens_position = self._locked_lp
+            self._persist_camera_config()
+        return self.trigger_af(x=x, y=y)
 
     def get_status(self) -> dict[str, Any]:
         calib = self.get_calibration()
-        lp = self.manual_lens_position if self.af_mode == "manual" else 2.5
+        lp = self.manual_lens_position if self.af_mode == "manual" else self._locked_lp
         return {
             "online": True,
             "streaming_active": self._clients > 0,
@@ -1325,11 +2015,17 @@ class MockCameraManager(CameraBackend):
             "preview_quality": self.preview_quality,
             "frame_seq": self._seq,
             "preview_size": list(self.preview_size),
+            "lores_size": list(_lores_size_for_main(self.preview_size)),
             "still_size": list(self.still_size),
+            "af_engine": "smart_roi",
             "af_mode": self.af_mode,
             "af_range": self.af_range,
             "manual_lens_position": self.manual_lens_position,
             "af_window_norm": self.af_window_norm,
+            "low_texture": self._low_texture,
+            "roi_fallback": self._roi_fallback,
+            "af_method": self._af_method,
+            "af_elapsed_ms": 180,
             "presets": _presets_payload(),
             "watchdog_alert": None,
             "frame_stale_s": 0.0,
@@ -1339,7 +2035,8 @@ class MockCameraManager(CameraBackend):
             "lens_position": lp,
             "dist_cm": round(100.0 / lp, 1) if lp > 0.05 else None,
             "focus_fom": 12345,
-            "af_state": 2,
+            "sharpness": self._last_sharpness,
+            "af_state": 3 if self._low_texture else 2,
             "exposure_us": 15000,
             "gain": 1.1,
             "sensor_temp_c": 34.0,

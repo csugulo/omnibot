@@ -48,6 +48,7 @@ DAEMON_CAPABILITIES: tuple[str, ...] = (
     "vision_zoom_batch",
     "vision_wait_stable",
     "vision_ocr_modes",
+    "vision_smart_focus",
     "hid_ch9329",
     "hid_batch",
     "hid_spam_key",
@@ -191,6 +192,16 @@ class CalibrateReq(BaseModel):
     corners: list[list[float]] | None = None
     output_width: int = Field(default=1920, ge=320, le=3840)
     output_height: int = Field(default=1080, ge=240, le=2160)
+
+
+class FocusReq(BaseModel):
+    action: Literal["auto", "manual", "continuous", "status"] = "auto"
+    x: float | None = Field(default=None, ge=0.0, le=1.0)
+    y: float | None = Field(default=None, ge=0.0, le=1.0)
+    box_ratio: float | None = Field(default=None, ge=0.08, le=0.8)
+    af_range: Literal["normal", "macro", "full"] | None = None
+    lens_position: float | None = Field(default=None, ge=0.0, le=10.0)
+    persist: bool = False
 
 
 class DebugLoginReq(BaseModel):
@@ -427,6 +438,22 @@ def create_app(
                 auto_rectify=not entry.rectified,
             )
         return out
+
+    @app.post("/v1/vision/focus", dependencies=[Depends(require_api_auth)])
+    def v1_vision_focus(req: FocusReq | None = None) -> dict[str, Any]:
+        r = req or FocusReq()
+        try:
+            return cam.smart_focus(
+                action=r.action,
+                x=r.x,
+                y=r.y,
+                box_ratio=r.box_ratio,
+                af_range=r.af_range,
+                lens_position=r.lens_position,
+                persist=r.persist,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.post("/v1/vision/zoom", dependencies=[Depends(require_api_auth)])
     def v1_vision_zoom(req: ZoomReq) -> dict[str, Any]:

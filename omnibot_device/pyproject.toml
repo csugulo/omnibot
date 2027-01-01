@@ -1,6 +1,6 @@
 [project]
 name = "omnibot_device"
-version = "0.7.2"
+version = "0.8.0"
 description = "OmniBot-Pi self-contained device daemon (Dockerized, V4L2 hardware MJPEG encoding, live AF/FPS/resolution tuning, vision rectification, ROI zoom, UPS telemetry)"
 requires-python = ">=3.11"
 dependencies = [

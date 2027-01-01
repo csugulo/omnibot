@@ -1,6 +1,6 @@
-# `omnibot_skill` — Cross-Client Unified Skill (`v3.1`)
+# `omnibot_skill` — Cross-Client Unified Skill (`v3.2`)
 
-Single source of truth for **OmniBot-Pi**'s task-agnostic, client-neutral operation guide ([`SKILL.md`](SKILL.md), 55 lines), distributed via symlinks to **Antigravity**, **Claude Code**, **Codex**, and **DeepSeek Harness (`dsh`)**.
+Single source of truth for **OmniBot-Pi**'s task-agnostic, client-neutral operation guide ([`SKILL.md`](SKILL.md), 15 tools), distributed via symlinks to **Antigravity**, **Claude Code**, **Codex**, and **DeepSeek Harness (`dsh`)**.
 
 > Full system design: [OmniBot-Pi Technical Design Doc (Feishu Wiki)](https://my.feishu.cn/wiki/RBqVw1BNGirLrmkZ3RTcCQoJnkd) · Monorepo Quickstart: [`../README.md`](../README.md)
 

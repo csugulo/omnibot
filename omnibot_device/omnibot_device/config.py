@@ -118,8 +118,8 @@ class Settings:
     debug_no_auth: bool = False
     camera_rotate: int = 0
     camera_rotate_env_override: int | None = None
-    preview_size: tuple[int, int] = (1280, 720)
-    preview_fps: int = 20
+    preview_size: tuple[int, int] = (1920, 1080)
+    preview_fps: int = 30
     preview_fps_env_override: int | None = None
     still_size: tuple[int, int] = (4608, 2592)
     frame_cache_size: int = 5
@@ -170,10 +170,10 @@ class Settings:
                 rotate_env_override = parsed
 
         raw_fps = os.getenv("OMNIBOT_PREVIEW_FPS", "").strip()
-        preview_fps = 20
+        preview_fps = 30
         preview_fps_env_override: int | None = None
         if raw_fps:
-            preview_fps = max(1, min(120, int(raw_fps)))
+            preview_fps = max(1, min(56, int(raw_fps)))
             preview_fps_env_override = preview_fps
 
         settings = cls(

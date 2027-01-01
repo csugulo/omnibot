@@ -12,11 +12,11 @@
 
 ```text
 [AI Clients: Antigravity / Claude Code / Codex / dsh]
-   ├── loads Strategy  --> omnibot_skill/       (v3.1  · 55-line generic SOP, zero task hints)
-   └── calls MCP stdio --> omnibot_mcp/         (v0.5.0 · zero-dep Python >=3.9, 14 tools)
+   ├── loads Strategy  --> omnibot_skill/       (v3.2  · generic SOP, 15 tools, zero task hints)
+   └── calls MCP stdio --> omnibot_mcp/         (v0.6.0 · zero-dep Python >=3.9, 15 tools)
                               └── HTTP + Bearer AuthKey + X-Request-Id (LAN mDNS / IP)
-                                     └── omnibot_device/  (v0.7.2 · Pi 4B ARM64 Docker, 28 routes)
-                                            └── housed in enclosure_v3_final/ (v3.4 · passive CAD · PA12 MJF + FDM PETG)
+                                     └── omnibot_device/  (v0.8.0 · Pi 4B ARM64 Docker, 29 routes)
+                                            └── housed in enclosure_v3_final/ (v3.4 · passive CAD · assembled & verified)
 
 [Black-Box Evaluation Only]
    omnibot_benchmark/ (v0.1.0 · zero-dep Python >=3.9) --evaluates--> device + mcp + skill
@@ -26,9 +26,9 @@
 | Directory | Current Version | Owns | Subproject Agent Guide |
 | :--- | :---: | :--- | :--- |
 | `enclosure_v3_final/` | `v3.4` | Build123d CAD source, 3 PA12 MJF STLs + `fdm_petg/` 3 pre-oriented FDM PETG STLs, STEP, 3D HLR IKEA manual PDF, 1:1 A4 sheet | [`enclosure_v3_final/AGENTS.md`](enclosure_v3_final/AGENTS.md) |
-| `omnibot_device/` | `v0.7.2` | FastAPI daemon, Picamera2/V4L2 MJPEG, BMP OCR, CH9329 HID, UPS/thermals, `/debug` | [`omnibot_device/AGENTS.md`](omnibot_device/AGENTS.md) |
-| `omnibot_mcp/` | `v0.5.0` | Stdlib MCP stdio server, Keep-Alive negotiation, 14 tools, JSON-RPC 2.0 | [`omnibot_mcp/AGENTS.md`](omnibot_mcp/AGENTS.md) |
-| `omnibot_skill/` | `v3.1` | Single source of truth `SKILL.md` + `install_links.sh` (4-client symlinks) | [`omnibot_skill/AGENTS.md`](omnibot_skill/AGENTS.md) |
+| `omnibot_device/` | `v0.8.0` | FastAPI daemon, SmartFocusEngine, full-FOV `1080p + lores` dual-stream, BMP OCR, CH9329 HID, UPS/thermals, `/debug` | [`omnibot_device/AGENTS.md`](omnibot_device/AGENTS.md) |
+| `omnibot_mcp/` | `v0.6.0` | Stdlib MCP stdio server, Keep-Alive negotiation, 15 tools (`+ omni_focus`), JSON-RPC 2.0 | [`omnibot_mcp/AGENTS.md`](omnibot_mcp/AGENTS.md) |
+| `omnibot_skill/` | `v3.2` | Single source of truth `SKILL.md` + `install_links.sh` (4-client symlinks) | [`omnibot_skill/AGENTS.md`](omnibot_skill/AGENTS.md) |
 | `omnibot_benchmark/` | `v0.1.0` | Micro-benchmark suite (`M1–M5`), E2E tasks, DQ rubric, baseline ledger, CI firewall | [`omnibot_benchmark/AGENTS.md`](omnibot_benchmark/AGENTS.md) |
 
 ---

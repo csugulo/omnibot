@@ -16,9 +16,9 @@
 | Directory | Version | Role | Verification Status |
 | :--- | :---: | :--- | :--- |
 | [`enclosure_v3_final/`](enclosure_v3_final/README.md) | `v3.4` | Build123d 3-piece passive-cooling enclosure (`PA12 MJF/SLS` + `fdm_petg/` Bambu PETG) + true 3D HLR IKEA manual PDF | OpenCASCADE `41/41` valid solids, `0/820` collisions, 400-ray MJF DFM `0` findings, FDM PETG `top_shell 1.3%` / `gpio 0.0%` overhang, 1:1 A4 physical photo verified |
-| [`omnibot_device/`](omnibot_device/README.md) | `v0.7.2` | Self-contained ARM64 Docker hardware daemon (28 REST routes + `/debug` UI) | `37/37` unit tests PASS; published on Docker Hub (`csugulo/omnibot_device:0.7.2`) |
-| [`omnibot_mcp/`](omnibot_mcp/README.md) | `v0.5.0` | Zero-dependency Python (`≥ 3.9`) stdlib MCP stdio server (14 tools) | `7/7` `-W error` unit & stdio tests PASS |
-| [`omnibot_skill/`](omnibot_skill/README.md) | `v3.1` | Cross-client, task-agnostic operation SOP (`SKILL.md`, 55 lines) + symlink installer | `install_links.sh` verified across 4 AI clients; CI firewall 0 leaks |
+| [`omnibot_device/`](omnibot_device/README.md) | `v0.8.0` | Self-contained ARM64 Docker hardware daemon (29 REST routes + `/debug` UI, SmartFocusEngine, full-FOV `1080p + lores` dual-stream) | `47/47` unit tests PASS; T1–T8 live AF PASS; published on Docker Hub (`csugulo/omnibot_device:0.8.0`) |
+| [`omnibot_mcp/`](omnibot_mcp/README.md) | `v0.6.0` | Zero-dependency Python (`≥ 3.9`) stdlib MCP stdio server (15 tools incl. `omni_focus`) | `7/7` `-W error` unit & stdio tests PASS |
+| [`omnibot_skill/`](omnibot_skill/README.md) | `v3.2` | Cross-client, task-agnostic operation SOP (`SKILL.md`, 15 tools) + symlink installer | `install_links.sh` verified across 4 AI clients; CI firewall 0 leaks |
 | [`omnibot_benchmark/`](omnibot_benchmark/README.md) | `v0.1.0` | Standalone micro-benchmarks, E2E hard-gate DQ rubric, ledger & CI firewall | `7/7` `-W error` tests PASS; E2E `327s → 203s` (`+37.9%`, 0 errors, `6/6`) |
 
 ---
@@ -59,7 +59,7 @@ cd omnibot/omnibot_device
 cp .env.example .env && chmod 600 .env
 
 # Option A: Pull prebuilt linux/arm64 image from Docker Hub (fastest)
-docker pull csugulo/omnibot_device:0.7.2
+docker pull csugulo/omnibot_device:0.8.0
 docker compose up -d
 
 # Option B: Build locally on Pi

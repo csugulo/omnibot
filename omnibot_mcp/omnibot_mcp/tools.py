@@ -190,6 +190,54 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "omni_focus",
+        "description": "Fast ROI-targeted SmartFocus control on Camera Module 3 (immune to monitor PDAF hunting). Default action='auto' runs optical-sharpness autofocus on normalized point (x, y) (or full frame if omitted) and locks the VCM lens; action='continuous' enables anti-hunting smart continuous tracking; action='manual' locks a specific dioptre lens_position; action='status' reads focus telemetry.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["auto", "manual", "continuous", "status"],
+                    "default": "auto",
+                },
+                "x": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 1.0,
+                    "description": "Optional normalized target X [0..1] for point autofocus (must be paired with y).",
+                },
+                "y": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 1.0,
+                    "description": "Optional normalized target Y [0..1] for point autofocus (must be paired with x).",
+                },
+                "box_ratio": {
+                    "type": "number",
+                    "minimum": 0.08,
+                    "maximum": 0.8,
+                    "description": "Optional ROI box fraction of frame dimensions (default 0.16).",
+                },
+                "af_range": {
+                    "type": "string",
+                    "enum": ["normal", "macro", "full"],
+                    "description": "Focus sweep range: normal (12cm-inf), macro (10-40cm), full (10cm-inf).",
+                },
+                "lens_position": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 10.0,
+                    "description": "Required when action='manual': target dioptres (1/m; 0=infinity, 2.7=~37cm, 10=10cm).",
+                },
+                "persist": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Whether to persist the resulting focus setting to device config.",
+                },
+            },
+        },
+    },
+    {
         "name": "omni_press_keys",
         "description": "Press HID key(s) with optional modifiers. Accepts common aliases (win/left_gui, equal, minus, spacebar, etc.). Pass wait_after_ms + capture_after=true (+ optional ocr=true) to inspect the result in one round-trip. L2 combos (F10, Ctrl+Alt+Del, Alt+F4) return l2_confirmation_required + confirm_token.",
         "inputSchema": {
@@ -715,6 +763,38 @@ def dispatch_tool(
                 }
                 return _text_result(client.request_json("POST", "/v1/vision/calibrate", payload=payload, timeout=15.0))
             return _text_result(f"Unsupported calibrate action: {action!r}", is_error=True)
+
+        if name == "omni_focus":
+            action = _strict_str(args, "action", default="auto", min_len=1).strip().lower()
+            if action not in ("auto", "manual", "continuous", "status"):
+                raise ValueError("action must be one of 'auto', 'manual', 'continuous', 'status'")
+            has_x = args.get("x") is not None
+            has_y = args.get("y") is not None
+            if has_x != has_y:
+                raise ValueError("Provide both 'x' and 'y' for point autofocus, or omit both for full-frame autofocus")
+            payload: Dict[str, Any] = {
+                "action": action,
+                "persist": _strict_bool(args, "persist", False),
+            }
+            if has_x and has_y:
+                payload["x"] = _strict_float(args, "x", lo=0.0, hi=1.0)
+                payload["y"] = _strict_float(args, "y", lo=0.0, hi=1.0)
+            if args.get("box_ratio") is not None:
+                payload["box_ratio"] = _strict_float(args, "box_ratio", lo=0.08, hi=0.8)
+            if args.get("af_range") is not None:
+                af_range = _strict_str(args, "af_range", min_len=1).strip().lower()
+                if af_range not in ("normal", "macro", "full"):
+                    raise ValueError("af_range must be one of 'normal', 'macro', 'full'")
+                payload["af_range"] = af_range
+            if action == "manual":
+                if args.get("lens_position") is None:
+                    raise ValueError("lens_position is required when action='manual'")
+                payload["lens_position"] = _strict_float(args, "lens_position", lo=0.0, hi=10.0)
+            elif args.get("lens_position") is not None:
+                payload["lens_position"] = _strict_float(args, "lens_position", lo=0.0, hi=10.0)
+            return _text_result(
+                client.request_json("POST", "/v1/vision/focus", payload=payload, timeout=15.0)
+            )
 
         if name == "omni_press_keys":
             keys = _strict_str_list(args, "keys", required=True, min_items=1)

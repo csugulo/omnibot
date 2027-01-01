@@ -16,7 +16,7 @@ from typing import Any, Dict
 FAKE_JPEG = b"\xff\xd8\xff\xe0MOCKJPEGDATA\xff\xd9"
 FAKE_JPEG_B64 = base64.b64encode(FAKE_JPEG).decode("ascii")
 REPO_ROOT = str(Path(__file__).resolve().parent.parent)
-MOCK_DAEMON_VERSION = "0.7.2"
+MOCK_DAEMON_VERSION = "0.8.0"
 
 EXPECTED_TOOLS = {
     "omni_discover",
@@ -25,6 +25,7 @@ EXPECTED_TOOLS = {
     "omni_zoom",
     "omni_wait_stable",
     "omni_calibrate_screen",
+    "omni_focus",
     "omni_press_keys",
     "omni_run_sequence",
     "omni_spam_key",
@@ -192,6 +193,22 @@ class _DaemonMockHandler(BaseHTTPRequestHandler):
             self._reply(200, {"ok": True, "estop_active": False})
         elif self.path == "/v1/vision/calibrate":
             self._reply(200, {"ok": True, "calibration": {"source": body.get("mode")}})
+        elif self.path == "/v1/vision/focus":
+            self._reply(
+                200,
+                {
+                    "ok": True,
+                    "action": body.get("action", "auto"),
+                    "lens_position": body.get("lens_position", 2.7),
+                    "dist_cm": 37.0,
+                    "sharpness": 18500.0,
+                    "low_texture": False,
+                    "roi_fallback": "exact" if ("x" in body and "y" in body) else "full_frame",
+                    "af_window_norm": [body["x"], body["y"]] if ("x" in body and "y" in body) else None,
+                    "af_elapsed_ms": 220,
+                    "method": "manual" if body.get("action") == "manual" else "smart_local_3pt",
+                },
+            )
         else:
             self._reply(404, {"detail": "not found"})
 
@@ -249,7 +266,7 @@ class TestMCPStdioServer(unittest.TestCase):
         )
         self.assertEqual(init["result"]["protocolVersion"], "2025-03-26")
         self.assertEqual(init["result"]["serverInfo"]["name"], "omnibot-mcp")
-        self.assertEqual(init["result"]["serverInfo"]["version"], "0.5.0")
+        self.assertEqual(init["result"]["serverInfo"]["version"], "0.6.0")
 
         # Notification must produce zero reply (verify next rpc matches id=2)
         assert self.proc.stdin is not None
@@ -455,13 +472,42 @@ class TestMCPStdioServer(unittest.TestCase):
         self.assertEqual(ma_meta["echo_ocr_mode"], "general")
         self.assertEqual(ma_meta["echo_ocr_roi"], [0.1, 0.1, 0.5, 0.5])
 
-        # 13. Strict type validation & omni_zoom mutual-exclusion checks
+        # 13. omni_focus point AF, manual lock, and strict validation
+        foc_pt = self._rpc(
+            {
+                "jsonrpc": "2.0",
+                "id": 190,
+                "method": "tools/call",
+                "params": {"name": "omni_focus", "arguments": {"action": "auto", "x": 0.62, "y": 0.25, "af_range": "normal"}},
+            }
+        )["result"]
+        self.assertFalse(foc_pt["isError"])
+        foc_body = json.loads(foc_pt["content"][0]["text"])
+        self.assertTrue(foc_body["ok"])
+        self.assertEqual(foc_body["af_window_norm"], [0.62, 0.25])
+        self.assertEqual(foc_body["roi_fallback"], "exact")
+
+        foc_man = self._rpc(
+            {
+                "jsonrpc": "2.0",
+                "id": 191,
+                "method": "tools/call",
+                "params": {"name": "omni_focus", "arguments": {"action": "manual", "lens_position": 2.75}},
+            }
+        )["result"]
+        self.assertFalse(foc_man["isError"])
+        self.assertAlmostEqual(json.loads(foc_man["content"][0]["text"])["lens_position"], 2.75, places=2)
+
+        # 14. Strict type validation & omni_zoom / omni_focus validation checks
         bad_calls = [
             ("omni_capture", {"highres": "false"}),  # string bool rejected!
             ("omni_press_keys", {"keys": "enter"}),  # bare string rejected!
             ("omni_type_text", {"text": None}),  # None rejected!
             ("omni_zoom", {"x": 0.1, "y": 0.1}),  # missing w,h
             ("omni_zoom", {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2, "boxes": [{"x": 0, "y": 0, "w": 0.5, "h": 0.5}]}),
+            ("omni_focus", {"action": "auto", "x": 0.5}),  # x without y rejected!
+            ("omni_focus", {"action": "manual"}),  # missing lens_position rejected!
+            ("omni_focus", {"action": "auto", "af_range": "bogus"}),  # invalid af_range!
         ]
         for idx, (tool_name, bad_args) in enumerate(bad_calls, start=20):
             r_bad = self._rpc(
